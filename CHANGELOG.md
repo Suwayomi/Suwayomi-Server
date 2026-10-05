@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Database**) Add indexes on ChapterTable and ChapterUserTable for faster queries
 - (**Database/Settings/API**) Add setting `databaseSchema` to be able to configure the database schema name
 - (**Database/Settings/API**) Add setting `hikariMaxPoolSize` to be able to configure the maximum number of connections to the database
+- (**Downloads**) Add option to split tall images
 - (**Extension/Android**) Implement android.net.Network*
 - (**Extension/Android**) Implement the offscreen display classes (`ImageReader`, `DisplayManager`, `VirtualDisplay`, `Presentation`), `HandlerThread`, `MotionEvent` and the parent/child bookkeeping of `ViewGroup`
 - (**WebView**) Forward touch events dispatched to a WebView to the browser
