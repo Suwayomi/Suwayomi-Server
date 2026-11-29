@@ -120,7 +120,7 @@ Syncyomi has released its next version of syncing your library, optimizing the s
 - (**WebView**) Fix authentication with subpath option
 - (**WebView**) Fix that UI-WebView did not share user agent (background WebView unchanged)
 - (**Security**) Form submissions now require a CSRF cookie to prevent forgery
-- (**Other**) Fix that a failure in a scheduled task does not abort all scheduled tasks until restart
+- (**Scheduler**) Fix that a failure in a scheduled task does not abort all scheduled tasks until restart
 
 ### Removed
 - (**API**) The deprecated REST API has been removed
