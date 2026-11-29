@@ -376,7 +376,6 @@ class KcefWebView(
         frameScope.coroutineContext.cancelChildren()
         flush()
         browser.dispose()
-        kcefClient.dispose()
     }
 
     fun loadUrl(url: String) {

@@ -34,11 +34,15 @@ object WebView : Websocket<String>() {
     override fun removeClient(ctx: WsContext) {
         super.removeClient(ctx)
         val session = ctxToSession.remove(ctx) ?: throw IllegalStateException("no session associated with context")
-        session.instances.remove(ctx) ?: throw IllegalStateException("no view in session associated with context")
+        val view = session.instances.remove(ctx) ?: throw IllegalStateException("no view in session associated with context")
+        view.destroy()
         if (session.instances.isEmpty()) {
             logger.debug { "Removing session $session" }
             synchronized(sessions) {
-                sessions.remove(session) // this may return false if multiple sessions are closed concurrently, which is fine
+                if (sessions.remove(session)) { // this may return false if multiple sessions are closed concurrently, which is fine
+                    logger.debug { "Destroying KCEF client ${session.kcefClient}" }
+                    session.kcefClient.dispose()
+                }
             }
         }
     }
