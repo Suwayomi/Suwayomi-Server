@@ -333,7 +333,7 @@ class KcefWebView(
         frame: CefFrame,
         url: String,
     ) {
-        if (!frame.isMain) return
+        if (!frame.isMain || !initialized) return
         browser.evaluateJavaScriptDecoded("document.title") {
             WebView.notifyClient(
                 ws,
@@ -358,6 +358,7 @@ class KcefWebView(
         frame: CefFrame,
         httpStatusCode: Int,
     ) {
+        if (!initialized) return
         logger.trace { "Load event: ${frame.name} - ${frame.url}" }
         if (httpStatusCode > 0 && frame.isMain) handleLoad(frame.url, httpStatusCode)
         flush()
