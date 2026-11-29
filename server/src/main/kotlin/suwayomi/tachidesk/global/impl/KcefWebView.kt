@@ -632,7 +632,7 @@ class KcefWebView {
     }
 
     fun event(msg: WebView.JsEventMessage) {
-        val component = browser?.uiComponent ?: return
+        val component = browser.uiComponent ?: return
         val type = msg.eventType
         val clickX = msg.clickX
         val clickY = msg.clickY
@@ -753,7 +753,7 @@ class KcefWebView {
     }
 
     fun paste(msg: String) {
-        val component = browser?.uiComponent ?: return
+        val component = browser.uiComponent ?: return
         for (c in msg) {
             browser.sendKeyEvent(keyEvent(c, component, KeyEvent.KEY_PRESSED, 0)!!)
             keyEvent(c, component, KeyEvent.KEY_TYPED, 0)?.let { browser.sendKeyEvent(it) }
@@ -762,7 +762,7 @@ class KcefWebView {
     }
 
     fun copy() {
-        val frame = browser?.focusedFrame ?: return
+        val frame = browser.focusedFrame ?: return
         frame.copy()
         val clip =
             try {
