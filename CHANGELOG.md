@@ -83,6 +83,7 @@ Syncyomi has released its next version of syncing your library, optimizing the s
 - (**Downloads/API**) Add batch GQL mutation for reordering chapter downloads (`reorderChapterDownloads`)
 - (**Logs**) Add IP location logging
 - (**SyncYomi**) Support sync protocol v2: the server merges, only changes since the last upload are sent and category deletions are reported explicitly
+- (**WebView**) Support Popups
 
 ### Changed
 - (**Cloudflare/flaresolverr**) Send full `POST` json body to flaresolverr instead of empty string
