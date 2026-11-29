@@ -8,25 +8,57 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.cef.CefClient
+import org.cef.CefSettings
+import org.cef.browser.CefBrowser
+import org.cef.browser.CefFrame
+import org.cef.handler.CefDisplayHandlerAdapter
+import org.cef.handler.CefLifeSpanHandlerAdapter
+import org.cef.handler.CefLoadHandler
+import org.cef.handler.CefLoadHandlerAdapter
 import suwayomi.tachidesk.manga.impl.update.Websocket
 import xyz.nulldev.androidcompat.webkit.CefHelper
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.uuid.Uuid
 
 object WebView : Websocket<String>() {
     private val logger = KotlinLogging.logger {}
     private val sessions = mutableListOf<Session>()
     private val ctxToSession = ConcurrentHashMap<WsContext, Session>()
+    private val idToSession = ConcurrentHashMap<Uuid, Session>()
 
     override fun addClient(ctx: WsContext) {
-        val client = runBlocking { CefHelper.createClient() }
-        val view = KcefWebView(client, ctx)
-        val session = Session(client, ConcurrentHashMap(mutableMapOf(ctx to view)))
-        synchronized(sessions) {
-            sessions.add(session)
+        val givenSessionId = ctx.queryParam("sessionId")
+        if (givenSessionId == null) {
+            val client = runBlocking { CefHelper.createClient() }
+            val sessionId = Uuid.random()
+            val view = KcefWebView(client, ctx, sessionId)
+            val session = Session(sessionId, client, ConcurrentHashMap(mutableMapOf(ctx to view)))
+            synchronized(sessions) {
+                sessions.add(session)
+            }
+            idToSession.put(sessionId, session)
+            ctxToSession.put(ctx, session)
+            client.apply {
+                addLifeSpanHandler(LifeSpanHandler(session))
+                addDisplayHandler(DisplayHandler(session))
+                addLoadHandler(LoadHandler(session))
+            }
+            logger.debug { "Created session $session" }
+        } else {
+            val sessionId = Uuid.parse(givenSessionId)
+            // synchronize with global state to prevent another tab from killing this session while we add a client to it
+            val session =
+                synchronized(sessions) {
+                    val session = idToSession.get(sessionId) ?: throw IllegalArgumentException("Invalid session id")
+                    val view = KcefWebView(session.kcefClient, ctx, sessionId)
+                    session.instances.put(ctx, view)
+                    session
+                }
+            ctxToSession.put(ctx, session)
+            logger.debug { "Attached client to session $session" }
         }
-        ctxToSession.put(ctx, session)
-        logger.debug { "Created session $session" }
+
         super.addClient(ctx)
         ctx.enableAutomaticPings()
     }
@@ -39,7 +71,9 @@ object WebView : Websocket<String>() {
         if (session.instances.isEmpty()) {
             logger.debug { "Removing session $session" }
             synchronized(sessions) {
-                if (sessions.remove(session)) { // this may return false if multiple sessions are closed concurrently, which is fine
+                // check isEmpty again to ensure we do not remove a session that concurrently gained a new instance
+                // this may return false if multiple sessions are closed concurrently, which is fine
+                if (session.instances.isEmpty() && sessions.remove(session)) {
                     logger.debug { "Destroying KCEF client ${session.kcefClient}" }
                     session.kcefClient.dispose()
                 }
@@ -74,6 +108,7 @@ object WebView : Websocket<String>() {
     }
 
     private data class Session(
+        val id: Uuid,
         val kcefClient: CefClient,
         val instances: ConcurrentHashMap<WsContext, KcefWebView>,
     )
@@ -162,7 +197,7 @@ object WebView : Websocket<String>() {
                 }
 
                 is JsPingMessage -> {
-                    notifyClient(ctx, "{\"type\":\"pong\"}")
+                    notifyClient(ctx, """{"type":"pong","sessionId":"${session.id}"}""")
                 }
 
                 is JsFrameReceivedMessage -> {
@@ -171,6 +206,98 @@ object WebView : Websocket<String>() {
             }
         } catch (e: Exception) {
             logger.warn(e) { "Failed to deserialize client request: ${ctx.message()}" }
+        }
+    }
+
+    // / Cef session handler methods
+
+    private fun ConcurrentHashMap<WsContext, KcefWebView>.findCtx(browser: CefBrowser): KcefWebView? =
+        this.values.find {
+            it.browser ==
+                browser
+        }
+
+    private class LifeSpanHandler(
+        private val session: Session,
+    ) : CefLifeSpanHandlerAdapter() {
+        override fun onAfterCreated(browser: CefBrowser) {
+            val ua = System.getProperty("http.agent")
+            logger.debug { "Setting user agent $ua" }
+            val args = """
+            {
+                "userAgent": ${Json.encodeToString(ua)}
+            }
+            """
+            browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
+                if (ex != null) {
+                    logger.error(ex) { "Failed to set user agent" }
+                } else {
+                    logger.debug { "Successfully set user agent: $res" }
+                }
+                session.instances.findCtx(browser)?.lateLoadDone()
+            }
+        }
+
+        override fun onBeforePopup(
+            browser: CefBrowser,
+            frame: CefFrame,
+            target_url: String,
+            target_frame_name: String,
+        ): Boolean {
+            session.instances.findCtx(browser)?.handlePopup(target_url, target_frame_name)
+            return true
+        }
+    }
+
+    private class DisplayHandler(
+        private val session: Session,
+    ) : CefDisplayHandlerAdapter() {
+        override fun onConsoleMessage(
+            browser: CefBrowser,
+            level: CefSettings.LogSeverity,
+            message: String,
+            source: String,
+            line: Int,
+        ): Boolean {
+            session.instances.findCtx(browser)?.handleConsoleMessage(level, message, source, line)
+            return true
+        }
+
+        override fun onAddressChange(
+            browser: CefBrowser,
+            frame: CefFrame,
+            url: String,
+        ) {
+            session.instances.findCtx(browser)?.handleAddressChange(frame, url)
+        }
+
+        override fun onStatusMessage(
+            browser: CefBrowser,
+            value: String,
+        ) {
+            session.instances.findCtx(browser)?.handleStatusChange(value)
+        }
+    }
+
+    private class LoadHandler(
+        private val session: Session,
+    ) : CefLoadHandlerAdapter() {
+        override fun onLoadEnd(
+            browser: CefBrowser,
+            frame: CefFrame,
+            httpStatusCode: Int,
+        ) {
+            session.instances.findCtx(browser)?.handleLoadEnd(frame, httpStatusCode)
+        }
+
+        override fun onLoadError(
+            browser: CefBrowser,
+            frame: CefFrame,
+            errorCode: CefLoadHandler.ErrorCode,
+            errorText: String,
+            failedUrl: String,
+        ) {
+            session.instances.findCtx(browser)?.handleLoadError(frame, errorCode, errorText, failedUrl)
         }
     }
 }
