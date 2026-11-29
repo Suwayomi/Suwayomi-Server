@@ -3,47 +3,43 @@ package suwayomi.tachidesk.global.impl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.websocket.WsContext
 import io.javalin.websocket.WsMessageContext
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.eclipse.jetty.websocket.core.CloseStatus
+import org.cef.CefClient
 import suwayomi.tachidesk.manga.impl.update.Websocket
+import xyz.nulldev.androidcompat.webkit.CefHelper
 import java.nio.ByteBuffer
-import java.util.concurrent.atomic.AtomicInteger
-
-private const val MAX_UNACKNOWLEDGED_FRAMES = 2
+import java.util.concurrent.ConcurrentHashMap
 
 object WebView : Websocket<String>() {
     private val logger = KotlinLogging.logger {}
-
-    @Volatile
-    private var driver: KcefWebView? = null
-    private val unacknowledgedFrames = AtomicInteger()
-
-    // The client confirms every frame it receives. Waiting for that, instead of only for the socket write,
-    // keeps frames from piling up in network buffers on slow connections.
-    val canSendFrame: Boolean
-        get() = unacknowledgedFrames.get() < MAX_UNACKNOWLEDGED_FRAMES
+    private val sessions = mutableListOf<Session>()
+    private val ctxToSession = ConcurrentHashMap<WsContext, Session>()
 
     override fun addClient(ctx: WsContext) {
-        if (clients.isNotEmpty()) {
-            // TODO: allow multiple concurrent accesses?
-            clients.forEach { it.value.closeSession(CloseStatus(1001, "Other client connected")) }
-            clients.clear()
+        val client = runBlocking { CefHelper.createClient() }
+        val view = KcefWebView(client, ctx)
+        val session = Session(client, ConcurrentHashMap(mutableMapOf(ctx to view)))
+        synchronized(sessions) {
+            sessions.add(session)
         }
-        unacknowledgedFrames.set(0)
-        if (driver == null) {
-            driver = KcefWebView()
-        }
+        ctxToSession.put(ctx, session)
+        logger.debug { "Created session $session" }
         super.addClient(ctx)
         ctx.enableAutomaticPings()
     }
 
     override fun removeClient(ctx: WsContext) {
         super.removeClient(ctx)
-        if (clients.isEmpty()) {
-            driver?.destroy()
-            driver = null
+        val session = ctxToSession.remove(ctx) ?: throw IllegalStateException("no session associated with context")
+        session.instances.remove(ctx) ?: throw IllegalStateException("no view in session associated with context")
+        if (session.instances.isEmpty()) {
+            logger.debug { "Removing session $session" }
+            synchronized(sessions) {
+                sessions.remove(session) // this may return false if multiple sessions are closed concurrently, which is fine
+            }
         }
     }
 
@@ -59,21 +55,24 @@ object WebView : Websocket<String>() {
     }
 
     fun sendFrame(
+        ctx: WsContext,
         jpeg: ByteArray,
         source: KcefWebView,
     ) {
         // a frame encoded while its WebView was being destroyed must not reach the next client
-        if (driver !== source) return
-        clients.values.forEach { ctx ->
-            unacknowledgedFrames.incrementAndGet()
-            try {
-                synchronized(ctx) { ctx.send(ByteBuffer.wrap(jpeg)) }
-            } catch (e: Exception) {
-                unacknowledgedFrames.decrementAndGet()
-                throw e
-            }
+        source.unacknowledgedFrames.incrementAndGet()
+        try {
+            synchronized(ctx) { ctx.send(ByteBuffer.wrap(jpeg)) }
+        } catch (e: Exception) {
+            source.unacknowledgedFrames.decrementAndGet()
+            throw e
         }
     }
+
+    private data class Session(
+        val kcefClient: CefClient,
+        val instances: ConcurrentHashMap<WsContext, KcefWebView>,
+    )
 
     @Serializable
     sealed class TypeObject
@@ -130,7 +129,8 @@ object WebView : Websocket<String>() {
     class JsFrameReceivedMessage : TypeObject()
 
     override fun handleRequest(ctx: WsMessageContext) {
-        val dr = driver ?: return
+        val session = ctxToSession.get(ctx) ?: return
+        val dr = session.instances.get(ctx) ?: return
         try {
             val event = Json.decodeFromString<TypeObject>(ctx.message())
             when (event) {
@@ -158,11 +158,11 @@ object WebView : Websocket<String>() {
                 }
 
                 is JsPingMessage -> {
-                    notifyAllClients("{\"type\":\"pong\"}")
+                    notifyClient(ctx, "{\"type\":\"pong\"}")
                 }
 
                 is JsFrameReceivedMessage -> {
-                    unacknowledgedFrames.updateAndGet { maxOf(0, it - 1) }
+                    dr.unacknowledgedFrames.updateAndGet { maxOf(0, it - 1) }
                 }
             }
         } catch (e: Exception) {

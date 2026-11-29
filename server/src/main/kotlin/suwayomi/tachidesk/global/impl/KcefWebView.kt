@@ -2,6 +2,7 @@ package suwayomi.tachidesk.global.impl
 
 import eu.kanade.tachiyomi.network.NetworkHelper
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.javalin.websocket.WsContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,6 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -30,7 +30,6 @@ import org.cef.input.CefTouchEvent
 import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
 import uy.kohesive.injekt.injectLazy
-import xyz.nulldev.androidcompat.webkit.CefHelper
 import xyz.nulldev.androidcompat.webkit.dispose
 import xyz.nulldev.androidcompat.webkit.evaluateJavaScriptDecoded
 import java.awt.Component
@@ -48,6 +47,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
@@ -58,18 +58,27 @@ import kotlin.time.TimeSource
 
 private val FRAME_INTERVAL = 50.milliseconds
 private const val JPEG_QUALITY = 0.8f
+private const val MAX_UNACKNOWLEDGED_FRAMES = 2
 
-class KcefWebView {
+class KcefWebView(
+    val kcefClient: CefClient,
+    val ws: WsContext,
+) {
     private val logger = KotlinLogging.logger {}
     private val renderHandler = RenderHandler()
     private val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameRequests = Channel<Unit>(Channel.CONFLATED)
-    private val kcefClient: CefClient
     private val browser: CefBrowser
     private var width = 1000
     private var height = 1000
     private var initialized = false
     private var initialUrl: String? = null
+    val unacknowledgedFrames = AtomicInteger()
+
+    // The client confirms every frame it receives. Waiting for that, instead of only for the socket write,
+    // keeps frames from piling up in network buffers on slow connections.
+    private val canSendFrame: Boolean
+        get() = unacknowledgedFrames.get() < MAX_UNACKNOWLEDGED_FRAMES
 
     companion object {
         private val networkHelper: NetworkHelper by injectLazy()
@@ -168,7 +177,8 @@ class KcefWebView {
             source: String,
             line: Int,
         ): Boolean {
-            WebView.notifyAllClients(
+            WebView.notifyClient(
+                ws,
                 Json.encodeToString<Event>(
                     ConsoleEvent(level.ordinal, message, source, line),
                 ),
@@ -184,7 +194,8 @@ class KcefWebView {
         ) {
             if (!frame.isMain) return
             this@KcefWebView.browser.evaluateJavaScriptDecoded("document.title") {
-                WebView.notifyAllClients(
+                WebView.notifyClient(
+                    ws,
                     Json.encodeToString<Event>(
                         AddressEvent(url, it ?: ""),
                     ),
@@ -197,7 +208,8 @@ class KcefWebView {
             browser: CefBrowser,
             value: String,
         ) {
-            WebView.notifyAllClients(
+            WebView.notifyClient(
+                ws,
                 Json.encodeToString<Event>(
                     StatusEvent(value),
                 ),
@@ -271,7 +283,7 @@ class KcefWebView {
             val frame =
                 synchronized(lock) {
                     if (!hasNewPixels) return
-                    if (!WebView.canSendFrame) {
+                    if (!canSendFrame) {
                         // the client hasn't received the previous frames yet, retry with the newest pixels later
                         frameRequests.trySend(Unit)
                         return
@@ -303,19 +315,16 @@ class KcefWebView {
                 jpegWriter.output = it
                 jpegWriter.write(null, IIOImage(frame, null, null), jpegParams)
             }
-            WebView.sendFrame(stream.toByteArray(), this@KcefWebView)
+            WebView.sendFrame(ws, stream.toByteArray(), this@KcefWebView)
         }
     }
 
     init {
-        kcefClient =
-            runBlocking {
-                CefHelper.createClient().apply {
-                    addLifeSpanHandler(LifeSpanHandler())
-                    addDisplayHandler(DisplayHandler())
-                    addLoadHandler(LoadHandler())
-                }
-            }
+        kcefClient.apply {
+            addLifeSpanHandler(LifeSpanHandler())
+            addDisplayHandler(DisplayHandler())
+            addLoadHandler(LoadHandler())
+        }
 
         logger.debug { "Start loading cookies" }
         CefCookieManager.getGlobalManager().apply {
@@ -778,7 +787,8 @@ class KcefWebView {
                 logger.warn(e) { "Failed to get clipboard contents" }
                 return
             }
-        WebView.notifyAllClients(
+        WebView.notifyClient(
+            ws,
             Json.encodeToString<Event>(
                 CopyEvent(text),
             ),
@@ -804,7 +814,8 @@ class KcefWebView {
     ) {
         browser.evaluateJavaScriptDecoded("document.title") {
             logger.trace { "Load finished with title $it" }
-            WebView.notifyAllClients(
+            WebView.notifyClient(
+                ws,
                 Json.encodeToString<Event>(
                     LoadEvent(url, it ?: "", status, error),
                 ),
