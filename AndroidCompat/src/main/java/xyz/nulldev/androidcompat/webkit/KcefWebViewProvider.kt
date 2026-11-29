@@ -255,6 +255,16 @@ class KcefWebViewProvider(
         override fun onBeforeClose(browser: CefBrowser) {
             Log.d(TAG, "Close browser")
         }
+
+        override fun onBeforePopup(
+            browser: CefBrowser,
+            frame: CefFrame,
+            target_url: String,
+            target_frame_name: String,
+        ): Boolean {
+            Log.i(TAG, "Popup blocked: $target_url")
+            return true
+        }
     }
 
     private data class InitialRequestData(
