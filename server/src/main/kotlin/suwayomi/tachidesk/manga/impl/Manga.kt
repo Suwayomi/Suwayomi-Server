@@ -199,7 +199,7 @@ object Manga {
         val mangaId = mangaEntry[MangaTable.id].value
         val fetchedAt = Instant.now().epochSecond
         // a downloaded cover is compared with the source's after the refresh, which bumps the version only if the image differs
-        val checkDownloadedCover = ThumbnailDownloadHelper.hasImage(mangaId)
+        val checkDownloadedCover = ThumbnailDownloadHelper.hasDownloadedCover(mangaId)
 
         suspendTransaction {
             val currentTitle = mangaEntry[MangaTable.title]

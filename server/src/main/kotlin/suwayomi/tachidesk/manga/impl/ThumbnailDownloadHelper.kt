@@ -24,7 +24,7 @@ object ThumbnailDownloadHelper {
 
     suspend fun getImage(mangaId: Int): Pair<InputStream, String> = provider(mangaId).getImage().execute()
 
-    fun hasImage(mangaId: Int): Boolean = provider(mangaId).hasImage()
+    fun hasDownloadedCover(mangaId: Int): Boolean = provider(mangaId).hasImage()
 
     suspend fun refreshIfStale(
         mangaId: Int,
