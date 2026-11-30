@@ -1,6 +1,9 @@
 package suwayomi.tachidesk.graphql.queries
 
+import android.app.Application
+import android.content.Context
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
+import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import suwayomi.tachidesk.global.impl.AppUpdate
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.AboutWebUI
@@ -13,10 +16,25 @@ import suwayomi.tachidesk.server.generated.BuildConfig
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.util.Platform
 import suwayomi.tachidesk.server.util.WebInterfaceManager
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class InfoQuery {
+    companion object {
+        private const val INSTANCE_ID_KEY = "instanceId"
+
+        private val instanceId: String by lazy {
+            val preferences = Injekt.get<Application>().getSharedPreferences("server_util", Context.MODE_PRIVATE)
+            preferences.getString(INSTANCE_ID_KEY, null)
+                ?: UUID.randomUUID().toString().also { preferences.edit().putString(INSTANCE_ID_KEY, it).apply() }
+        }
+    }
+
     data class AboutServerPayload(
+        @GraphQLDescription("Random id generated on first use, stable for as long as the server's data exists")
+        val instanceId: String,
         val name: String,
         val version: String,
         @GraphQLDeprecated("The version includes the revision as the patch number")
@@ -30,6 +48,7 @@ class InfoQuery {
 
     fun aboutServer(): AboutServerPayload =
         AboutServerPayload(
+            instanceId,
             BuildConfig.NAME,
             BuildConfig.VERSION,
             BuildConfig.REVISION,
