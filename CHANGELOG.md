@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased] (Preview)
 
 ### Added
+- (**API**) Add instance id to `aboutServer` query
 - (**API**) Add User Accounts
 - (**Database**) Add indexes on ChapterTable and ChapterUserTable for faster queries
 - (**Database/Settings/API**) Add setting `databaseSchema` to be able to configure the database schema name
