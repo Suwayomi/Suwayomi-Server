@@ -352,7 +352,7 @@ object SyncManager {
                 return
             }
 
-            if (!result.changed) {
+            if (!result.changed && remoteBackup.deletions.isEmpty()) {
                 logger.debug { "Skip restore, nothing new on the server" }
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
@@ -382,6 +382,8 @@ object SyncManager {
                     return
                 }
             }
+
+            applyDeletions(userId, deletionPlan(remoteBackup.deletions), backupFlags)
 
             val (filteredFavorites, nonFavorites) =
                 filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge)
