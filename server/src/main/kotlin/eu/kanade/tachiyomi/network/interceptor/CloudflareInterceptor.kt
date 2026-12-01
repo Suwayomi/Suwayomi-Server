@@ -49,7 +49,7 @@ class CloudflareInterceptor(
         val originalResponse = chain.proceed(originalRequest)
 
         // Check if Cloudflare anti-bot is on
-        if (!(originalResponse.code in ERROR_CODES && originalResponse.header("Server") in SERVER_CHECK)) {
+        if (!isCloudflareChallenge(originalResponse)) {
             return originalResponse
         }
 
@@ -199,8 +199,17 @@ class CloudflareInterceptor(
     companion object {
         private val ERROR_CODES = listOf(403, 503)
         private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
+        private const val CF_MITIGATED_HEADER = "cf-mitigated"
+        private const val CF_MITIGATED_CHALLENGE = "challenge"
         val COOKIE_NAMES = listOf("cf_clearance")
         private val CHROME_IMAGE_TEMPLATE_REGEX = Regex("""<title>(.*?) \(\d+×\d+\)</title>""")
+
+        // Checking the cf-mitigated header is the official way to detect a Cloudflare challenge:
+        // https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/
+        internal fun isCloudflareChallenge(response: Response): Boolean =
+            response.code in ERROR_CODES &&
+                response.header("Server") in SERVER_CHECK &&
+                response.header(CF_MITIGATED_HEADER).equals(CF_MITIGATED_CHALLENGE, ignoreCase = true)
     }
 }
 
