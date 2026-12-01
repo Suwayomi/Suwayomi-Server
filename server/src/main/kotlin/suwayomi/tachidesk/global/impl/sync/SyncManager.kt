@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -68,6 +69,8 @@ data class SyncData(
 
 object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
+    private const val RESTORE_FAILED_MESSAGE = "Failed to apply synced data; the next sync is a full one"
+    private val RESTORE_POLL_INTERVAL = 1.seconds
 
     // bump to force one full converging sync after a change to how versions are maintained
     private const val PREF_SYNC_SCHEMA = "sync_schema"
@@ -355,6 +358,7 @@ object SyncManager {
 
             if (!result.changed) {
                 logger.debug { "Skip restore, nothing new on the server" }
+                settleFullSyncRequest(userId, result)
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
                 return
@@ -403,6 +407,7 @@ object SyncManager {
 
             if (!hasMangaChanges && !hasCategoryChanges && !hasSourceChanges) {
                 // update the sync timestamp
+                settleFullSyncRequest(userId, result)
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
                 return
@@ -452,22 +457,37 @@ object SyncManager {
                 )
             setLastSyncState(userId, SyncState.Restoring(startInstant, restoreId))
 
-            ProtoBackupImport.notifyFlow.first {
-                val restoreState = ProtoBackupImport.getRestoreState(restoreId)
-
-                restoreState == ProtoBackupImport.BackupRestoreState.Success ||
-                    restoreState == ProtoBackupImport.BackupRestoreState.Failure
+            if (awaitRestore(restoreId) != ProtoBackupImport.BackupRestoreState.Success) {
+                logger.error { "Sync restore failed for user $userId; the next sync is a full one" }
+                finishWithError(userId, startInstant, RESTORE_FAILED_MESSAGE, periodic)
+                return
             }
 
-            if (ProtoBackupImport.getRestoreState(restoreId) == ProtoBackupImport.BackupRestoreState.Success) {
-                markSyncSchema(userId, converge)
-            }
+            settleFullSyncRequest(userId, result)
+            markSyncSchema(userId, converge)
 
             // update the sync timestamp
             finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
         } catch (e: Throwable) {
             logger.error { "Error syncing: ${e.message}" }
             finishWithError(userId, startInstant, "${e::class.qualifiedName}: ${e.message}", periodic)
+        }
+    }
+
+    private fun settleFullSyncRequest(
+        userId: Int,
+        result: SyncYomiSyncService.SyncResult,
+    ) {
+        if (result.protocolV2) SyncYomiSyncService.setFullSyncRequested(userId, result.fullRequested)
+    }
+
+    private suspend fun awaitRestore(restoreId: String): ProtoBackupImport.BackupRestoreState {
+        while (true) {
+            val state = ProtoBackupImport.getRestoreState(restoreId) ?: return ProtoBackupImport.BackupRestoreState.Failure
+            if (state == ProtoBackupImport.BackupRestoreState.Success || state == ProtoBackupImport.BackupRestoreState.Failure) {
+                return state
+            }
+            withTimeoutOrNull(RESTORE_POLL_INTERVAL) { ProtoBackupImport.notifyFlow.first() }
         }
     }
 
