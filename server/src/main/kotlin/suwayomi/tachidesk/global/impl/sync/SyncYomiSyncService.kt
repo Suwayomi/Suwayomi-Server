@@ -283,7 +283,7 @@ object SyncYomiSyncService {
         }
     }
 
-    private fun pendingDeletedCategories(userId: Int): Set<String> =
+    internal fun pendingDeletedCategories(userId: Int): Set<String> =
         syncPreferences.getStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", emptySet()).orEmpty().toSet()
 
     fun recordChapterListChange(
