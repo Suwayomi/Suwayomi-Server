@@ -487,11 +487,11 @@ object Chapter {
                 .select(ChapterUserTable.user, ChapterUserTable.chapter)
                 .where {
                     (ChapterTable.manga eq mangaId) and
+                        (ChapterUserTable.chapter inList keptChapterIds) and
                         (ChapterUserTable.user inList userIds) and
                         (ChapterUserTable.isRead eq true)
                 }.map { it[ChapterUserTable.user].value to it[ChapterUserTable.chapter].value }
-        }.filter { (_, chapterId) -> chapterId in keptChapterIds }
-            .groupBy({ (userId) -> userId }, { (_, chapterId) -> chapterId })
+        }.groupBy({ (userId) -> userId }, { (_, chapterId) -> chapterId })
             .mapValues { (_, chapterIds) -> chapterIds.toSet() }
     }
 
