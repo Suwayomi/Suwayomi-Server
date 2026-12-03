@@ -88,6 +88,14 @@ private fun migrateH2DatabaseToV24240(applicationDirs: ApplicationDirs) {
     )
 }
 
+private fun migrateH2DatabaseToV25252(applicationDirs: ApplicationDirs) {
+    H2Migration.migrate(
+        applicationDirs.dataRoot,
+        "2.4.240",
+        "2.5.252",
+    )
+}
+
 private fun migrateSharedPrefsToUser1() {
     val app = Injekt.get<Application>()
 
@@ -173,6 +181,9 @@ private val PRE_DB_STARTUP_MIGRATIONS =
         "SaveUserSettingsBackfillFile" to { applicationDirs ->
             saveUserSettingsBackfillFile(applicationDirs)
             migrateSharedPrefsToUser1()
+        },
+        "MigrateH2DatabaseToV2.5.252" to { applicationDirs ->
+            migrateH2DatabaseToV25252(applicationDirs)
         },
     )
 
