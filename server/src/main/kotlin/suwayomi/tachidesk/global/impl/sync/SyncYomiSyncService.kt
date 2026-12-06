@@ -19,6 +19,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSource
+import suwayomi.tachidesk.server.generated.BuildConfig
 import suwayomi.tachidesk.server.settings.userConfig
 import suwayomi.tachidesk.server.settings.userSettings
 import suwayomi.tachidesk.server.settings.value
@@ -303,6 +304,7 @@ object SyncYomiSyncService {
             apiKey = userConfig.syncYomiApiKey.value(userId),
             deviceId = deviceId(userId),
             deviceName = DEVICE_NAME,
+            appVersion = BuildConfig.VERSION.removePrefix("v"),
             json = json,
         )
 

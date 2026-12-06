@@ -24,6 +24,8 @@ internal const val REDIRECT_MESSAGE =
 internal const val INVALID_HEADER_MESSAGE =
     "The sync API key has a character that cannot be sent. Enter the API key again."
 
+private const val APP_NAME = "Suwayomi-Server"
+
 private val CAPABILITIES_CALL_TIMEOUT = 60.seconds
 private val EVENT_CALL_TIMEOUT = 10.seconds
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -62,6 +64,7 @@ internal class SyncYomiApi(
     apiKey: String,
     private val deviceId: String,
     private val deviceName: String,
+    private val appVersion: String,
     private val json: Json,
     private val protoBuf: ProtoBuf = ProtoBuf,
 ) {
@@ -195,6 +198,8 @@ internal class SyncYomiApi(
                 .add("X-API-Token", apiKey)
                 .add("X-Device-ID", deviceId)
                 .add("X-Device-Name", deviceName)
+                .add("X-App-Name", APP_NAME)
+                .add("X-App-Version", appVersion)
         } catch (_: IllegalArgumentException) {
             throw SyncYomiException(INVALID_HEADER_MESSAGE)
         }
