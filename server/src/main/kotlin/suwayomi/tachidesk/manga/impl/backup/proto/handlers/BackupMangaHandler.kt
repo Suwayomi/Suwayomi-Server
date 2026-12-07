@@ -385,12 +385,7 @@ object BackupMangaHandler {
     private fun BackupManga.isInitialized(
         syncMode: SyncRestoreMode,
         heldInitialized: Boolean = false,
-    ): Boolean =
-        when (syncMode) {
-            SyncRestoreMode.ADOPT -> initialized
-            SyncRestoreMode.CONVERGE -> heldInitialized || initialized
-            SyncRestoreMode.NONE -> heldInitialized || initialized || description != null
-        }
+    ): Boolean = heldInitialized || initialized || (!syncMode.isSync && description != null)
 
     private fun getMangaChapterToRestoreInfo(
         mangaId: Int,

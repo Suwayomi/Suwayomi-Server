@@ -218,6 +218,16 @@ class SyncRestoreEchoTest : ApplicationTest() {
     }
 
     @Test
+    fun `a manga initialized here stays initialized when the server's copy is not`() {
+        restore(serverManga("opened").copy(initialized = true), SyncRestoreMode.ADOPT)
+
+        restore(serverManga("opened", version = 6), SyncRestoreMode.ADOPT)
+
+        assertEquals(6, held("opened").version)
+        assertEquals(true, held("opened").initialized)
+    }
+
+    @Test
     fun `a restored backup file still counts a described manga as initialized`() {
         restore(serverManga("file").copy(description = "text"), SyncRestoreMode.NONE)
 
