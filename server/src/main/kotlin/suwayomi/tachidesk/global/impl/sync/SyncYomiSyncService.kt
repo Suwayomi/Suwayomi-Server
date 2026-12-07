@@ -287,6 +287,14 @@ object SyncYomiSyncService {
         return syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet()
     }
 
+    internal fun forgetServerFeatures(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_KEPT_KINDS_HOST}_$userId")
+            .remove("${PREF_KEPT_KINDS}_$userId")
+            .apply()
+    }
+
     // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true

@@ -150,6 +150,7 @@ object SyncManager {
             .remove("${PREF_LAST_PUSHED_AT}_$userId")
             .remove("${PREF_SYNC_SCHEMA}_$userId")
             .apply()
+        SyncYomiSyncService.forgetServerFeatures(userId)
     }
 
     /**

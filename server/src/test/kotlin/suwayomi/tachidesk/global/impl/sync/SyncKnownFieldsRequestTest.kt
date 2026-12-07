@@ -206,6 +206,19 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
         assertEquals(1, merges.size)
     }
 
+    @Test
+    fun `the stored answer of a deleted user is removed`() {
+        merge()
+        assertEquals(true, preferences.contains("known_field_kinds_host_$userId"))
+        SyncManager.lastSyncState(userId)
+        transaction { UserAccountTable.deleteWhere { UserAccountTable.id eq userId } }
+
+        SyncManager.checkForNewUsers()
+
+        assertEquals(false, preferences.contains("known_field_kinds_host_$userId"))
+        assertEquals(false, preferences.contains("known_field_kinds_$userId"))
+    }
+
     private fun knowsServerMerges() {
         preferences
             .edit()
