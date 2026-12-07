@@ -87,4 +87,17 @@ class SyncUnnamedSourcesTest : ApplicationTest() {
         assertEquals(listOf(named), uploads.single().backupSources)
         assertEquals(listOf(BackupSource("Kept", 9)), result.backup?.backupSources)
     }
+
+    @Test
+    fun `a source this server cannot name keeps the name another device gave when the client merges`() {
+        val local = Backup(backupSources = listOf(BackupSource("", 1), BackupSource("Local", 2), BackupSource("", 3)))
+        val remote = Backup(backupSources = listOf(BackupSource("Remote", 1), BackupSource("Remote", 2)))
+
+        val merged = SyncYomiSyncService.mergeSyncData(userId, SyncData(local), SyncData(remote))
+
+        assertEquals(
+            listOf(BackupSource("Remote", 1), BackupSource("Local", 2), BackupSource("", 3)),
+            merged.backup?.backupSources,
+        )
+    }
 }

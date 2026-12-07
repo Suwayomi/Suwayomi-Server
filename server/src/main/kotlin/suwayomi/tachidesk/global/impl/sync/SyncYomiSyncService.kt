@@ -839,6 +839,11 @@ object SyncYomiSyncService {
                         remoteSource
                     }
 
+                    localSource?.name.isNullOrEmpty() -> {
+                        logger.debug { "Local source $sourceId has no name. Keeping remote." }
+                        remoteSource
+                    }
+
                     else -> {
                         logger.debug { "Remote and local have the same source ID: $sourceId. Keeping local." }
                         localSource
