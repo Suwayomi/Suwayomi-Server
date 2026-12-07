@@ -32,7 +32,9 @@ class SyncUnnamedSourcesTest : ApplicationTest() {
     private val preferences by lazy { Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE) }
     private val uploads = mutableListOf<Backup>()
     private var userId = 0
-    private val server =
+    private lateinit var server: HttpServer
+
+    private fun mergingServer() =
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") { exchange ->
                 if (exchange.requestURI.path == "/api/sync/v2/merge") {
@@ -47,7 +49,8 @@ class SyncUnnamedSourcesTest : ApplicationTest() {
 
     @BeforeEach
     fun setUp() {
-        server.start()
+        uploads.clear()
+        server = mergingServer().apply { start() }
         userId =
             transaction {
                 UserAccountTable
@@ -64,7 +67,13 @@ class SyncUnnamedSourcesTest : ApplicationTest() {
     fun tearDown() {
         server.stop(0)
         userSettings.resetAll(userId)
-        preferences.edit().clear().apply()
+        preferences
+            .edit()
+            .apply {
+                preferences.all.keys
+                    .filter { it.endsWith("_$userId") }
+                    .forEach { remove(it) }
+            }.apply()
         transaction { UserAccountTable.deleteWhere { UserAccountTable.id eq userId } }
     }
 
