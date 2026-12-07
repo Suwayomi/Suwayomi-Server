@@ -374,7 +374,7 @@ object BackupMangaHandler {
             }
 
         if (flags.includeTracking && !keepLocalManga) {
-            restoreMangaTrackerData(userId, mangaId, tracks)
+            restoreMangaTrackerData(userId, mangaId, tracks, syncMode)
         }
 
         // TODO: insert/merge history
@@ -612,6 +612,7 @@ object BackupMangaHandler {
         userId: Int,
         mangaId: Int,
         tracks: List<BackupTracking>,
+        syncMode: SyncRestoreMode,
     ) {
         val dbTrackRecordsByTrackerId =
             Tracker
@@ -636,6 +637,10 @@ object BackupMangaHandler {
 
                     if (track.toTrackRecordDataClass().forComparison() == dbTrack.toTrackRecordDataClass().forComparison()) {
                         return@mapNotNull null
+                    }
+
+                    if (syncMode == SyncRestoreMode.ADOPT) {
+                        return@mapNotNull track.also { it.id = dbTrack.id }
                     }
 
                     dbTrack.also {
