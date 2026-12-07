@@ -164,8 +164,8 @@ object SyncYomiSyncService {
 
         val pendingDeleted = pendingDeletedCategories(userId)
         val features = featuresOfServer(userId, host, api)
-        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId))
         val namesTrackers = features.mergesTrackers && userConfig.syncDataTracking.value(userId) && holdsTrackingOf(userId, host, apiKey)
+        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId), namesTrackers)
         val upload = if (knownFields != null) backup.withServerKeptFields(features.keptKinds, namesTrackers) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))

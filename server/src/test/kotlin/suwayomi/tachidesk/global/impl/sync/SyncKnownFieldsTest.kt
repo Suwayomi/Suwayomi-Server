@@ -124,6 +124,15 @@ class SyncKnownFieldsTest {
     }
 
     @Test
+    fun `tracking is listed as known only when the trackers are named, so unlinking the last one is seen`() {
+        assertEquals(
+            "manga=1-9,13-14,16-18,100-101,103-106,109,112;chapter=1-13;history=1-2",
+            knownFieldsHeader(allKinds, syncsCategories = true, namesTrackers = true),
+        )
+        assertEquals(false, knownFieldsHeader(allKinds, syncsCategories = true).orEmpty().contains("16-18"))
+    }
+
+    @Test
     fun `tracking goes up whole to a server that merges it per tracker`() {
         val tracked = BackupManga(url = "/m", tracking = listOf(BackupTracking(syncId = 1, mediaId = 2)))
         val backup = Backup(backupManga = listOf(tracked))

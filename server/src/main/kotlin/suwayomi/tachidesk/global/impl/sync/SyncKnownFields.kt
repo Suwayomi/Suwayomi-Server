@@ -17,12 +17,13 @@ internal const val KNOWN_TRACKERS_HEADER = "X-Sync-Known-Trackers"
 private const val KNOWN_FIELDS_FEATURE = "known-fields"
 private const val KNOWN_TRACKERS_FEATURE = "known-trackers"
 private const val MANGA_CATEGORIES_FIELD = 17
+private const val MANGA_TRACKING_FIELD = 18
 
 /**
  * A SyncYomi server keeps the stored value of a field this header leaves out whenever the upload leaves it out too,
  * so these are the fields an upload from here cannot speak for: tracking, of which this server holds only the
- * services it supports, the initialized flag, which it only ever sends when set, and its own meta, which a sync
- * never carries.
+ * services it supports and which is listed only together with the trackers header, the initialized flag, which
+ * it only ever sends when set, and its own meta, which a sync never carries.
  */
 private val fieldsLeftToTheServer =
     mapOf(
@@ -76,6 +77,7 @@ internal fun knownTrackersHeader(trackerIds: List<Int> = TrackerManager.services
 internal fun knownFieldsHeader(
     kinds: Set<String>,
     syncsCategories: Boolean,
+    namesTrackers: Boolean = false,
     modelled: Map<String, Set<Int>>? = modelledFields,
 ): String? =
     modelled
@@ -83,7 +85,8 @@ internal fun knownFieldsHeader(
         .filterKeys { it in kinds }
         .map { (kind, fields) ->
             val left = fieldsLeftToTheServer.getValue(kind) + if (syncsCategories) emptySet() else setOf(MANGA_CATEGORIES_FIELD)
-            "$kind=${(fields - left).toRanges()}"
+            val spokenFor = if (namesTrackers) setOf(MANGA_TRACKING_FIELD) else emptySet()
+            "$kind=${(fields - (left - spokenFor)).toRanges()}"
         }.joinToString(";")
         .ifEmpty { null }
 
