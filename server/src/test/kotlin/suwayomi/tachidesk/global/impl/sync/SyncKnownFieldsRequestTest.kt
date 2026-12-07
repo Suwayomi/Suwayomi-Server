@@ -229,54 +229,104 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
         capabilities = """{"features":["known-fields","known-trackers"],"knownFields":{"kinds":["manga","chapter","history"]}}"""
     }
 
+    private fun holdsBaseline(key: String = "key") {
+        val baseline = trackingBaselineId(userConfig.syncYomiHost.value(userId), key)
+        preferences.edit().putString("tracking_baseline_$userId", baseline).apply()
+    }
+
+    private fun result(
+        full: Boolean = false,
+        includesTracking: Boolean = true,
+    ) = runBlocking {
+        val data = SyncData(Backup(backupManga = listOf(synced)), includesTracking)
+        SyncYomiSyncService.doSync(userId, data, full, startDate = Clock.System.now()) {}
+    }
+
     @Test
-    fun `a server that merges tracking per tracker gets the trackers header and the whole tracking once it has answered before`() {
+    fun `the trackers are named and the whole tracking goes up only while the baseline of this server is held`() {
         serverMergesTrackers()
-
-        val first = merge()
-        val second = merge()
-
-        assertNull(first.knownTrackers)
-        assertEquals(
-            emptyList(),
-            first.upload.backupManga
-                .single()
-                .tracking,
-        )
-        assertEquals("1-5,7,11", second.knownTrackers)
         val kinds = setOf("manga", "chapter", "history")
         val syncsCategories = userConfig.syncDataCategories.value(userId)
-        assertEquals(knownFieldsHeader(kinds, syncsCategories), first.knownFields)
-        assertEquals(knownFieldsHeader(kinds, syncsCategories, namesTrackers = true), second.knownFields)
+
+        val without = result()
+        holdsBaseline()
+        val with = result()
+
+        assertNull(merges[0].knownTrackers)
+        assertEquals(knownFieldsHeader(kinds, syncsCategories), merges[0].knownFields)
         assertEquals(
-            synced.tracking,
-            second.upload.backupManga
+            emptyList(),
+            merges[0]
+                .upload.backupManga
                 .single()
                 .tracking,
         )
+        assertEquals(false, without.tracksBothWays)
+        assertEquals("1-5,7,11", merges[1].knownTrackers)
+        assertEquals(knownFieldsHeader(kinds, syncsCategories, namesTrackers = true), merges[1].knownFields)
+        assertEquals(
+            synced.tracking,
+            merges[1]
+                .upload.backupManga
+                .single()
+                .tracking,
+        )
+        assertEquals(true, with.tracksBothWays)
+        assertNull(with.trackingBaseline)
     }
 
     @Test
-    fun `no tracker is named while tracking is not synced, so none can be unlinked`() {
+    fun `only a complete pull made with tracking on offers the baseline`() {
         serverMergesTrackers()
-        merge()
-        userSettings.set(userId, userConfig.syncDataTracking, false)
+        val baseline = trackingBaselineId(userConfig.syncYomiHost.value(userId), "key")
 
-        assertNull(merge().knownTrackers)
+        assertNull(result(full = false).trackingBaseline)
+        assertEquals(baseline, result(full = true).trackingBaseline)
+        assertNull(result(full = true, includesTracking = false).trackingBaseline)
     }
 
     @Test
-    fun `no tracker is named while a full sync is still owed or after the key changed`() {
+    fun `an upload built without tracking names no tracker and gives up the baseline`() {
         serverMergesTrackers()
-        merge()
-        preferences.edit().putBoolean("full_sync_requested_$userId", true).apply()
+        holdsBaseline()
 
-        assertNull(merge().knownTrackers)
+        result(includesTracking = false)
 
-        preferences.edit().putBoolean("full_sync_requested_$userId", false).apply()
-        assertEquals("1-5,7,11", merge().knownTrackers)
-        userSettings.set(userId, userConfig.syncYomiApiKey, "another key")
-        assertNull(merge().knownTrackers)
+        assertNull(merges.single().knownTrackers)
+        assertEquals(false, preferences.contains("tracking_baseline_$userId"))
+    }
+
+    @Test
+    fun `the baseline of another api key or tracker list names no tracker`() {
+        serverMergesTrackers()
+        holdsBaseline(key = "another key")
+        result()
+        val fewer = trackingBaselineId(userConfig.syncYomiHost.value(userId), "key", listOf(1, 2))
+        preferences.edit().putString("tracking_baseline_$userId", fewer).apply()
+        result()
+
+        assertEquals(listOf(null, null), merges.map { it.knownTrackers })
+    }
+
+    @Test
+    fun `a full sync is owed until the baseline is held or was asked for once`() {
+        serverMergesTrackers()
+        knowsServerMerges()
+        preferences
+            .edit()
+            .putLong("sync_cursor_$userId", 5)
+            .putLong("last_full_sync_$userId", System.currentTimeMillis())
+            .apply()
+        assertEquals(false, runBlocking { SyncYomiSyncService.needsFullSync(userId) })
+        result()
+        val baseline = trackingBaselineId(userConfig.syncYomiHost.value(userId), "key")
+
+        assertEquals(true, runBlocking { SyncYomiSyncService.needsFullSync(userId) })
+        SyncYomiSyncService.settleTrackingBaseline(userId, baseline, held = false)
+        assertEquals(false, runBlocking { SyncYomiSyncService.needsFullSync(userId) })
+        preferences.edit().remove("tracking_baseline_asked_$userId").apply()
+        SyncYomiSyncService.settleTrackingBaseline(userId, baseline, held = true)
+        assertEquals(false, runBlocking { SyncYomiSyncService.needsFullSync(userId) })
     }
 
     @Test

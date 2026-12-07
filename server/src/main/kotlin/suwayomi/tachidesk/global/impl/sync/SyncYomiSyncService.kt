@@ -32,7 +32,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
@@ -67,6 +66,8 @@ object SyncYomiSyncService {
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
+        val tracksBothWays: Boolean = false,
+        val trackingBaseline: String? = null,
     )
 
     private const val DEVICE_NAME = "Suwayomi Server"
@@ -76,7 +77,8 @@ object SyncYomiSyncService {
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
-    private const val PREF_ANSWERED_SERVER = "merge_answered_server"
+    private const val PREF_TRACKING_BASELINE = "tracking_baseline"
+    private const val PREF_TRACKING_BASELINE_ASKED = "tracking_baseline_asked"
     private const val PREF_KEPT_KINDS = "known_field_kinds"
     private const val PREF_MERGES_TRACKERS = "server_merges_trackers"
     private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
@@ -184,7 +186,10 @@ object SyncYomiSyncService {
             headers.add("X-Sync-Deleted-Categories", pendingDeleted.joinToString(","))
         }
         val features = featuresOfServer(userId, host, apiKey)
-        val namesTrackers = features.mergesTrackers && userConfig.syncDataTracking.value(userId) && holdsTrackingOf(userId, host, apiKey)
+        val baseline = trackingBaselineId(host, apiKey)
+        val wantsTrackers = features.mergesTrackers && syncData.includesTracking && canNameFields
+        if (!syncData.includesTracking) syncPreferences.edit().remove("${PREF_TRACKING_BASELINE}_$userId").apply()
+        val namesTrackers = wantsTrackers && holdsTrackingBaseline(userId, baseline)
         val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId), namesTrackers)
         if (knownFields != null) headers.add(KNOWN_FIELDS_HEADER, knownFields)
         if (namesTrackers) headers.add(KNOWN_TRACKERS_HEADER, knownTrackersHeader())
@@ -223,7 +228,6 @@ object SyncYomiSyncService {
         syncPreferences
             .edit()
             .putLong("${PREF_CURSOR}_$userId", cursor)
-            .putString("${PREF_ANSWERED_SERVER}_$userId", serverId(host, apiKey))
             .putBoolean("${PREF_FULL_REQUESTED}_$userId", fullRequested)
             .apply()
         synchronized(pendingDeletionsLock) {
@@ -238,29 +242,47 @@ object SyncYomiSyncService {
         logger.debug { "SyncYomi v2 merge done: cursor=$cursor changed=$changed fullRequested=$fullRequested" }
 
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
-        return SyncResult(remote, changed = changed, protocolV2 = true)
+        return SyncResult(
+            remote,
+            changed = changed,
+            protocolV2 = true,
+            tracksBothWays = namesTrackers,
+            trackingBaseline = baseline.takeIf { wantsTrackers && !namesTrackers && full },
+        )
     }
 
     /**
      * A tracker named in the header and missing from an upload is unlinked for every device, so the trackers are only
-     * named once an answer of this very server was restored here, which is when a missing one means it was unlinked here.
+     * named while the baseline is held: the whole library of this server and key was pulled with tracking on and
+     * restored without an error, for exactly the trackers this build can store.
      */
-    private fun holdsTrackingOf(
+    private fun holdsTrackingBaseline(
         userId: Int,
-        host: String,
-        apiKey: String,
-    ): Boolean =
-        syncPreferences.getString("${PREF_ANSWERED_SERVER}_$userId", null) == serverId(host, apiKey) &&
-            !syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)
+        baseline: String,
+    ): Boolean = syncPreferences.getString("${PREF_TRACKING_BASELINE}_$userId", null) == baseline
 
-    private fun serverId(
-        host: String,
-        apiKey: String,
-    ): String =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest("$host\n$apiKey".toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    /** A pull that ends with manga left out is not asked for again at once; the next regular full sync retries it. */
+    internal fun settleTrackingBaseline(
+        userId: Int,
+        baseline: String,
+        held: Boolean,
+    ) {
+        val key = if (held) PREF_TRACKING_BASELINE else PREF_TRACKING_BASELINE_ASKED
+        syncPreferences.edit().putString("${key}_$userId", baseline).apply()
+    }
+
+    private fun owesTrackingBaseline(userId: Int): Boolean {
+        val host = userConfig.syncYomiHost.value(userId)
+        if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) return false
+        if (!syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false) ||
+            !userConfig.syncDataTracking.value(userId)
+        ) {
+            return false
+        }
+        val baseline = trackingBaselineId(host, userConfig.syncYomiApiKey.value(userId))
+        return !holdsTrackingBaseline(userId, baseline) &&
+            syncPreferences.getString("${PREF_TRACKING_BASELINE_ASKED}_$userId", null) != baseline
+    }
 
     /**
      * Read on every sync, since the probe result is kept per host and would miss a server that gained a feature.
@@ -320,12 +342,16 @@ object SyncYomiSyncService {
             .edit()
             .remove("${PREF_KEPT_KINDS_HOST}_$userId")
             .remove("${PREF_KEPT_KINDS}_$userId")
+            .remove("${PREF_MERGES_TRACKERS}_$userId")
+            .remove("${PREF_TRACKING_BASELINE}_$userId")
+            .remove("${PREF_TRACKING_BASELINE_ASKED}_$userId")
             .apply()
     }
 
     // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
+        if (owesTrackingBaseline(userId)) return true
         if (syncCursor(userId) == 0L || syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)) return true
         val lastFull = syncPreferences.getLong("${PREF_LAST_FULL_SYNC}_$userId", 0L)
         return lastFull == 0L || Clock.System.now() - Instant.fromEpochMilliseconds(lastFull) > fullSyncInterval

@@ -64,6 +64,7 @@ import kotlin.time.measureTime
 @Serializable
 data class SyncData(
     val backup: Backup? = null,
+    val includesTracking: Boolean = true,
 )
 
 object SyncManager {
@@ -340,6 +341,7 @@ object SyncManager {
             val syncData =
                 SyncData(
                     backup = backup,
+                    includesTracking = backupFlags.includeTracking,
                 )
 
             val result =
@@ -385,9 +387,10 @@ object SyncManager {
                 }
             }
 
+            val trackingBaseline = result.trackingBaseline
             val (filteredFavorites, nonFavorites) =
-                filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge)
-            updateNonFavorites(userId, nonFavorites)
+                filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge || trackingBaseline != null)
+            updateNonFavorites(userId, nonFavorites, backupFlags.includeTracking, result.tracksBothWays, trackingBaseline != null)
             clearSyncingFlags(userId)
 
             val newSyncData =
@@ -403,6 +406,7 @@ object SyncManager {
             val hasSourceChanges = remoteBackup.backupSources != backup.backupSources
 
             if (!hasMangaChanges && !hasCategoryChanges && !hasSourceChanges) {
+                trackingBaseline?.let { SyncYomiSyncService.settleTrackingBaseline(userId, it, held = true) }
                 // update the sync timestamp
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
@@ -450,6 +454,7 @@ object SyncManager {
                     backup = newSyncData,
                     flags = backupFlags,
                     syncMode = syncMode,
+                    mirrorsTracking = result.tracksBothWays,
                 )
             setLastSyncState(userId, SyncState.Restoring(startInstant, restoreId))
 
@@ -461,6 +466,8 @@ object SyncManager {
             }
 
             if (ProtoBackupImport.getRestoreState(restoreId) == ProtoBackupImport.BackupRestoreState.Success) {
+                val everyMangaRestored = !ProtoBackupImport.hadMangaErrors(restoreId)
+                trackingBaseline?.let { SyncYomiSyncService.settleTrackingBaseline(userId, it, held = everyMangaRestored) }
                 markSyncSchema(userId, converge)
             }
 
@@ -698,6 +705,9 @@ object SyncManager {
     private fun updateNonFavorites(
         userId: Int,
         nonFavorites: List<BackupManga>,
+        restoresTracking: Boolean,
+        mirrorsTracking: Boolean,
+        pullsTrackingBaseline: Boolean,
     ) {
         nonFavorites.forEach { nonFavorite ->
             val localManga =
@@ -724,7 +734,24 @@ object SyncManager {
                                 }.firstOrNull()
                         (row?.get(MangaUserTable.inLibrary) ?: false) to (row?.get(MangaUserTable.version) ?: 0)
                     }
-                if (inLibrary != nonFavorite.favorite && nonFavorite.version >= localVersion) {
+                val adopts = inLibrary != nonFavorite.favorite && nonFavorite.version >= localVersion
+                val trackingRule =
+                    when {
+                        !restoresTracking -> null
+                        adopts && mirrorsTracking -> BackupMangaHandler.TrackingRestore.MIRROR
+                        adopts -> BackupMangaHandler.TrackingRestore.MERGE
+                        pullsTrackingBaseline -> BackupMangaHandler.TrackingRestore.ADD_MISSING
+                        else -> null
+                    }
+                if (trackingRule != null) {
+                    transaction {
+                        MangaUserTable.update({ (MangaUserTable.user eq userId) and (MangaUserTable.manga eq localManga.id) }) {
+                            it[MangaUserTable.isSyncing] = true
+                        }
+                        BackupMangaHandler.restoreTracking(userId, localManga.id, nonFavorite.tracking, trackingRule)
+                    }
+                }
+                if (adopts) {
                     transaction {
                         MangaUserTable.upsert(MangaUserTable.user, MangaUserTable.manga) {
                             it[MangaUserTable.manga] = localManga.id
