@@ -10,6 +10,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
+import java.security.MessageDigest
 
 internal const val KNOWN_FIELDS_HEADER = "X-Sync-Known-Fields"
 internal const val KNOWN_TRACKERS_HEADER = "X-Sync-Known-Trackers"
@@ -38,6 +39,9 @@ private val modelledFields: Map<String, Set<Int>>? =
         "chapter" to protoNumbersOf(BackupChapter.serializer().descriptor),
         "history" to protoNumbersOf(BackupHistory.serializer().descriptor),
     ).takeIf { null !in it.values }?.mapValues { it.value.orEmpty() }
+
+/** Without the field numbers of the models no header can say what an upload stands for, so none is sent. */
+internal val canNameFields: Boolean = modelledFields != null
 
 private val capabilitiesJson = Json { ignoreUnknownKeys = true }
 
@@ -70,6 +74,16 @@ internal fun serverFeatures(capabilities: String): ServerFeatures? {
         mergesTrackers = KNOWN_TRACKERS_FEATURE in parsed.features,
     )
 }
+
+internal fun trackingBaselineId(
+    host: String,
+    apiKey: String,
+    trackerIds: List<Int> = TrackerManager.services.map { it.id },
+): String =
+    MessageDigest
+        .getInstance("SHA-256")
+        .digest("$host\n$apiKey\n${trackerIds.sorted().joinToString(",")}".toByteArray())
+        .joinToString("") { "%02x".format(it) }
 
 /** A tracker is listed whether or not the user is signed in to it, since its entries are stored either way. */
 internal fun knownTrackersHeader(trackerIds: List<Int> = TrackerManager.services.map { it.id }): String = trackerIds.toSet().toRanges()
