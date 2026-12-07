@@ -156,12 +156,15 @@ object SyncYomiSyncService {
         submitDeletedChapters(userId, api)
 
         val pendingDeleted = pendingDeletedCategories(userId)
+        val keptKinds = kindsKeptByServer(api)
+        val knownFields = knownFieldsHeader(keptKinds, userConfig.syncDataCategories.value(userId))
+        val upload = if (knownFields != null) backup.withServerKeptFields(keptKinds, SyncManager.lastPushedAt(userId)) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
         val answer =
             try {
                 api.merge(
-                    MergeRequest(backup, syncCursor(userId), full, deletedCategories = pendingDeleted),
+                    MergeRequest(upload, syncCursor(userId), full, deletedCategories = pendingDeleted, knownFields = knownFields),
                     onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
                 )
             } catch (e: SyncYomiException) {
@@ -188,6 +191,15 @@ object SyncYomiSyncService {
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
         return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
     }
+
+    /** Read on every sync, since the probe result is kept per host and would miss a server that gained the feature. */
+    private suspend fun kindsKeptByServer(api: SyncYomiApi): Set<String> =
+        try {
+            api.keptKinds()
+        } catch (e: IOException) {
+            logger.warn { "SyncYomi capabilities not read, uploading every field: ${e.message}" }
+            emptySet()
+        }
 
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
