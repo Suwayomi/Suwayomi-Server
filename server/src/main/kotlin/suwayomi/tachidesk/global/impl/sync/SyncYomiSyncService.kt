@@ -224,6 +224,14 @@ object SyncYomiSyncService {
         return syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet()
     }
 
+    internal fun forgetServerFeatures(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_KEPT_KINDS_HOST}_$userId")
+            .remove("${PREF_KEPT_KINDS}_$userId")
+            .apply()
+    }
+
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
         if (syncCursor(userId) == 0L || syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)) return true
