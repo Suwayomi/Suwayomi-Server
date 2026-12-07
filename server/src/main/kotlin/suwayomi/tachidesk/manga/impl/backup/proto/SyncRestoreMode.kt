@@ -25,3 +25,15 @@ enum class SyncRestoreMode {
     val isSync: Boolean
         get() = this != NONE
 }
+
+/** What a sync restore does with the tracker entries of a manga whose server copy wins. */
+enum class SyncTracking {
+    /** Take the server's entries and keep the ones held only here. */
+    RECEIVE,
+
+    /** As [RECEIVE], and raise a manga left with an entry the server lacks so that its next upload carries it. */
+    BASELINE,
+
+    /** The server's list replaces the supported trackers held here, which is only right when no client can have emptied it by saying nothing. */
+    MIRROR,
+}

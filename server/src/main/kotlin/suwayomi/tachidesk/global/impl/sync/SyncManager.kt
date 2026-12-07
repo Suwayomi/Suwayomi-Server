@@ -31,6 +31,7 @@ import suwayomi.tachidesk.manga.impl.Library.handleMangaThumbnail
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
 import suwayomi.tachidesk.manga.impl.backup.proto.SyncRestoreMode
+import suwayomi.tachidesk.manga.impl.backup.proto.SyncTracking
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupCategoryHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupMangaHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSourceHandler
@@ -64,6 +65,8 @@ import kotlin.time.measureTime
 @Serializable
 data class SyncData(
     val backup: Backup? = null,
+    val includesTracking: Boolean = true,
+    val addsManga: Boolean = false,
 )
 
 object SyncManager {
@@ -150,6 +153,7 @@ object SyncManager {
             .remove("${PREF_LAST_PUSHED_AT}_$userId")
             .remove("${PREF_SYNC_SCHEMA}_$userId")
             .apply()
+        SyncYomiSyncService.forgetServerFeatures(userId)
     }
 
     /**
@@ -339,6 +343,12 @@ object SyncManager {
             val syncData =
                 SyncData(
                     backup = backup,
+                    includesTracking = backupFlags.includeTracking && backupFlags.includeManga,
+                    addsManga =
+                        lastPushedAt(userId).let { pushedAt ->
+                            pushedAt > 0 &&
+                                backupMangas.any { it.favorite && it.dateAdded / 1000 >= pushedAt }
+                        },
                 )
 
             val result =
@@ -384,9 +394,16 @@ object SyncManager {
                 }
             }
 
+            val trackingBaseline = result.trackingBaseline
+            if (result.namesTrackers) SyncYomiSyncService.dropTrackingBaseline(userId)
             val (filteredFavorites, nonFavorites) =
-                filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge)
-            updateNonFavorites(userId, nonFavorites)
+                filterFavoritesAndNonFavorites(
+                    userId,
+                    remoteBackup,
+                    restoreAll = converge || result.tracking == SyncTracking.BASELINE,
+                    comparedTracking = result.tracking.takeIf { result.namesTrackers && backupFlags.includeTracking },
+                )
+            updateNonFavorites(userId, nonFavorites, backupFlags.includeTracking, result.tracking, result.namesTrackers)
             clearSyncingFlags(userId)
 
             val newSyncData =
@@ -402,6 +419,7 @@ object SyncManager {
             val hasSourceChanges = remoteBackup.backupSources != backup.backupSources
 
             if (!hasMangaChanges && !hasCategoryChanges && !hasSourceChanges) {
+                trackingBaseline?.let { SyncYomiSyncService.settleTrackingBaseline(userId, it, held = true) }
                 // update the sync timestamp
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
@@ -449,6 +467,7 @@ object SyncManager {
                     backup = newSyncData,
                     flags = backupFlags,
                     syncMode = syncMode,
+                    tracking = result.tracking,
                 )
             setLastSyncState(userId, SyncState.Restoring(startInstant, restoreId))
 
@@ -460,6 +479,8 @@ object SyncManager {
             }
 
             if (ProtoBackupImport.getRestoreState(restoreId) == ProtoBackupImport.BackupRestoreState.Success) {
+                val everyMangaRestored = !ProtoBackupImport.hadMangaErrors(restoreId)
+                trackingBaseline?.let { SyncYomiSyncService.settleTrackingBaseline(userId, it, held = everyMangaRestored) }
                 markSyncSchema(userId, converge)
             }
 
@@ -570,6 +591,7 @@ object SyncManager {
         userId: Int,
         localManga: MangaDataClass,
         remoteManga: BackupManga,
+        comparedTracking: SyncTracking?,
     ): Boolean {
         val localVersion =
             transaction {
@@ -581,6 +603,11 @@ object SyncManager {
             }
 
         if (localVersion != remoteManga.version) {
+            return true
+        }
+
+        val mirrors = comparedTracking == SyncTracking.MIRROR
+        if (comparedTracking != null && BackupMangaHandler.tracksDiffer(userId, localManga.id, remoteManga.tracking, mirrors)) {
             return true
         }
 
@@ -646,6 +673,7 @@ object SyncManager {
         userId: Int,
         backup: Backup,
         restoreAll: Boolean = false,
+        comparedTracking: SyncTracking? = null,
     ): Pair<List<BackupManga>, List<BackupManga>> {
         val favorites = mutableListOf<BackupManga>()
         val nonFavorites = mutableListOf<BackupManga>()
@@ -670,7 +698,7 @@ object SyncManager {
                     when {
                         // Checks if the manga is in favorites and needs updating or adding
                         remoteManga.favorite -> {
-                            if (restoreAll || localManga == null || isMangaDifferent(userId, localManga, remoteManga)) {
+                            if (restoreAll || localManga == null || isMangaDifferent(userId, localManga, remoteManga, comparedTracking)) {
                                 logger.debug { "Adding to favorites: ${remoteManga.title}" }
                                 favorites.add(remoteManga)
                             } else {
@@ -697,6 +725,9 @@ object SyncManager {
     private fun updateNonFavorites(
         userId: Int,
         nonFavorites: List<BackupManga>,
+        restoresTracking: Boolean,
+        tracking: SyncTracking,
+        namesTrackers: Boolean,
     ) {
         nonFavorites.forEach { nonFavorite ->
             val localManga =
@@ -723,7 +754,25 @@ object SyncManager {
                                 }.firstOrNull()
                         (row?.get(MangaUserTable.inLibrary) ?: false) to (row?.get(MangaUserTable.version) ?: 0)
                     }
-                if (inLibrary != nonFavorite.favorite && nonFavorite.version >= localVersion) {
+                val adopts =
+                    nonFavorite.version >= localVersion && (inLibrary != nonFavorite.favorite || (namesTrackers && restoresTracking))
+                val trackingRule =
+                    when {
+                        !restoresTracking -> null
+                        adopts && tracking == SyncTracking.MIRROR -> BackupMangaHandler.TrackingRestore.MIRROR
+                        adopts -> BackupMangaHandler.TrackingRestore.MERGE
+                        tracking == SyncTracking.BASELINE -> BackupMangaHandler.TrackingRestore.ADD_MISSING
+                        else -> null
+                    }
+                if (trackingRule != null) {
+                    transaction {
+                        MangaUserTable.update({ (MangaUserTable.user eq userId) and (MangaUserTable.manga eq localManga.id) }) {
+                            it[MangaUserTable.isSyncing] = true
+                        }
+                        BackupMangaHandler.restoreTracking(userId, localManga.id, nonFavorite.tracking, trackingRule)
+                    }
+                }
+                if (adopts) {
                     transaction {
                         MangaUserTable.upsert(MangaUserTable.user, MangaUserTable.manga) {
                             it[MangaUserTable.manga] = localManga.id
