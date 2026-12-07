@@ -293,7 +293,7 @@ object SyncYomiSyncService {
             }.apply()
     }
 
-    /** Given up before an answer is restored, so an answer that is never applied in full leaves no claim to hold it. */
+    /** Given up before an answer is restored, and when a backup file brings in manga the server was never asked about. */
     internal fun dropTrackingBaseline(userId: Int) {
         syncPreferences
             .edit()

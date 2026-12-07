@@ -25,6 +25,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.graphql.types.toStatus
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupValidator.ValidationResult
@@ -258,6 +259,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         syncMode: SyncRestoreMode,
         tracking: SyncTracking,
     ): ValidationResult {
+        if (!syncMode.isSync && flags.includeManga) SyncYomiSyncService.dropTrackingBaseline(userId)
         val validationResult = validate(userId, backup)
 
         // only users with the MANAGE_SETTINGS permission can change the global server settings

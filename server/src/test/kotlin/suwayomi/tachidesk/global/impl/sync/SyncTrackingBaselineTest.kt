@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupMangaHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
@@ -289,9 +290,10 @@ class SyncTrackingBaselineTest : ApplicationTest() {
 
     private fun localScores(url: String = this.url): Map<Int, Double> =
         transaction {
+            val held = MangaTable.selectAll().where { MangaTable.url eq url }.firstOrNull() ?: return@transaction emptyMap()
             TrackRecordTable
                 .selectAll()
-                .where { (TrackRecordTable.user eq userId) and (TrackRecordTable.mangaId eq mangaId(url)) }
+                .where { (TrackRecordTable.user eq userId) and (TrackRecordTable.mangaId eq held[MangaTable.id]) }
                 .associate { it[TrackRecordTable.trackerId] to it[TrackRecordTable.score] }
         }
 
@@ -596,5 +598,35 @@ class SyncTrackingBaselineTest : ApplicationTest() {
         assertEquals(listOf(3), localScores(added).keys.sorted())
         assertEquals(null, server.merges[0].knownTrackers)
         assertEquals(true, server.merges[1].full)
+    }
+
+    @Test
+    fun `a backup file restored here is pulled against the server before its manga can decide their trackers`() {
+        val restored = "/sync-tracking-baseline/restored"
+        joined(entry(1))
+        server.hold(serverManga(1, entry(3), url = restored))
+        val flags =
+            BackupFlags(
+                includeManga = true,
+                includeCategories = false,
+                includeChapters = false,
+                includeTracking = true,
+                includeHistory = false,
+                includeClientData = false,
+                includeServerSettings = false,
+                includeUserSettings = false,
+            )
+        val file = Backup(backupManga = listOf(serverManga(9, entry(2), url = restored)))
+        val restoreId = ProtoBackupImport.restore(userId, file, flags)
+        val deadline = System.currentTimeMillis() + 20_000
+        while (localScores(restored).isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        Thread.sleep(300)
+        assertEquals(listOf(2), localScores(restored).keys.sorted(), "restore $restoreId")
+
+        settled()
+        settled()
+        settled()
+
+        assertEquals(listOf(2, 3), server.trackers(restored))
     }
 }
