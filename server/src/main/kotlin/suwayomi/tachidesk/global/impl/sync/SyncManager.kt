@@ -538,7 +538,7 @@ object SyncManager {
         }
     }
 
-    internal fun lastPushedAt(userId: Int): Long = syncPreferences.getLong("${PREF_LAST_PUSHED_AT}_$userId", 0L)
+    private fun lastPushedAt(userId: Int): Long = syncPreferences.getLong("${PREF_LAST_PUSHED_AT}_$userId", 0L)
 
     private fun markSyncSchema(
         userId: Int,

@@ -2,7 +2,6 @@ package suwayomi.tachidesk.global.impl.sync
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoNumber
@@ -18,22 +17,23 @@ private const val MANGA_CATEGORIES_FIELD = 17
 
 /**
  * A SyncYomi server keeps the stored value of a field this header leaves out whenever the upload leaves it out too,
- * so these are the fields this server holds only in part: dates it stores in seconds, tracking of services it does
- * not support, the initialized flag it derives itself, and its own meta that a sync never carries.
+ * so these are the fields an upload from here cannot speak for: tracking, of which this server holds only the
+ * services it supports, the initialized flag, which it only ever sends when set, and its own meta, which a sync
+ * never carries.
  */
 private val fieldsLeftToTheServer =
     mapOf(
-        "manga" to setOf(13, 18, 111, 9000),
-        "chapter" to setOf(7, 8, 9000),
+        "manga" to setOf(18, 111, 9000),
+        "chapter" to setOf(9000),
         "history" to emptySet(),
     )
 
-private val modelledFields =
+private val modelledFields: Map<String, Set<Int>>? =
     mapOf(
-        "manga" to BackupManga.serializer().descriptor.protoNumbers(),
-        "chapter" to BackupChapter.serializer().descriptor.protoNumbers(),
-        "history" to BackupHistory.serializer().descriptor.protoNumbers(),
-    )
+        "manga" to protoNumbersOf(BackupManga.serializer().descriptor),
+        "chapter" to protoNumbersOf(BackupChapter.serializer().descriptor),
+        "history" to protoNumbersOf(BackupHistory.serializer().descriptor),
+    ).takeIf { null !in it.values }?.mapValues { it.value.orEmpty() }
 
 private val capabilitiesJson = Json { ignoreUnknownKeys = true }
 
@@ -48,12 +48,13 @@ private class KnownFields(
     val kinds: List<String> = emptyList(),
 )
 
-internal fun knownFieldKinds(capabilities: String): Set<String> {
+/** Null when the answer cannot be read, which is not the same as a server without the feature. */
+internal fun knownFieldKinds(capabilities: String): Set<String>? {
     val parsed =
         try {
             capabilitiesJson.decodeFromString(Capabilities.serializer(), capabilities)
-        } catch (_: SerializationException) {
-            return emptySet()
+        } catch (_: IllegalArgumentException) {
+            return null
         }
     return if (KNOWN_FIELDS_FEATURE in parsed.features) parsed.knownFields.kinds.toSet() else emptySet()
 }
@@ -61,8 +62,10 @@ internal fun knownFieldKinds(capabilities: String): Set<String> {
 internal fun knownFieldsHeader(
     kinds: Set<String>,
     syncsCategories: Boolean,
+    modelled: Map<String, Set<Int>>? = modelledFields,
 ): String? =
-    modelledFields
+    modelled
+        .orEmpty()
         .filterKeys { it in kinds }
         .map { (kind, fields) ->
             val left = fieldsLeftToTheServer.getValue(kind) + if (syncsCategories) emptySet() else setOf(MANGA_CATEGORIES_FIELD)
@@ -70,42 +73,22 @@ internal fun knownFieldsHeader(
         }.joinToString(";")
         .ifEmpty { null }
 
-/**
- * A date this server stores in seconds is the server's own unless the manga was added, or the chapter fetched, here
- * since the last upload, and the server replaces tracking whole, so sending the part this server holds would drop the rest.
- */
-internal fun Backup.withServerKeptFields(
-    kinds: Set<String>,
-    lastPushedAt: Long,
-): Backup {
-    fun isFromHere(millis: Long) = millis / 1000 >= lastPushedAt
-    val keepsManga = "manga" in kinds
-    return copy(
-        backupManga =
-            backupManga.map { manga ->
-                manga.copy(
-                    dateAdded = if (!keepsManga || isFromHere(manga.dateAdded)) manga.dateAdded else 0,
-                    tracking = if (keepsManga) emptyList() else manga.tracking,
-                    chapters =
-                        manga.chapters.map { chapter ->
-                            if ("chapter" !in kinds ||
-                                isFromHere(chapter.dateFetch)
-                            ) {
-                                chapter
-                            } else {
-                                chapter.copy(dateFetch = 0, dateUpload = 0)
-                            }
-                        },
-                )
-            },
-    )
-}
+/** The server replaces tracking whole, so sending the part this server holds would drop the rest. */
+internal fun Backup.withServerKeptFields(kinds: Set<String>): Backup =
+    if ("manga" in kinds) copy(backupManga = backupManga.map { it.copy(tracking = emptyList()) }) else this
 
 @OptIn(ExperimentalSerializationApi::class)
-private fun SerialDescriptor.protoNumbers(): Set<Int> =
-    (0 until elementsCount).mapTo(sortedSetOf()) { index ->
-        getElementAnnotations(index).filterIsInstance<ProtoNumber>().single().number
-    }
+internal fun protoNumbersOf(descriptor: SerialDescriptor): Set<Int>? {
+    val numbers =
+        (0 until descriptor.elementsCount).map { index ->
+            descriptor
+                .getElementAnnotations(index)
+                .filterIsInstance<ProtoNumber>()
+                .singleOrNull()
+                ?.number ?: return null
+        }
+    return numbers.toSortedSet()
+}
 
 private fun Set<Int>.toRanges(): String =
     sorted()
