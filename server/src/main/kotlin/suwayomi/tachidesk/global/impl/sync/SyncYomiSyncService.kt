@@ -184,8 +184,8 @@ object SyncYomiSyncService {
             headers.add("X-Sync-Deleted-Categories", pendingDeleted.joinToString(","))
         }
         val features = featuresOfServer(userId, host, apiKey)
-        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId))
         val namesTrackers = features.mergesTrackers && userConfig.syncDataTracking.value(userId) && holdsTrackingOf(userId, host, apiKey)
+        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId), namesTrackers)
         if (knownFields != null) headers.add(KNOWN_FIELDS_HEADER, knownFields)
         if (namesTrackers) headers.add(KNOWN_TRACKERS_HEADER, knownTrackersHeader())
         val upload = if (knownFields != null) backup.withServerKeptFields(features.keptKinds, namesTrackers) else backup

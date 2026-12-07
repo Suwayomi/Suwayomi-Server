@@ -244,6 +244,10 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
                 .tracking,
         )
         assertEquals("1-5,7,11", second.knownTrackers)
+        val kinds = setOf("manga", "chapter", "history")
+        val syncsCategories = userConfig.syncDataCategories.value(userId)
+        assertEquals(knownFieldsHeader(kinds, syncsCategories), first.knownFields)
+        assertEquals(knownFieldsHeader(kinds, syncsCategories, namesTrackers = true), second.knownFields)
         assertEquals(
             synced.tracking,
             second.upload.backupManga
