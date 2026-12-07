@@ -63,6 +63,8 @@ object SyncYomiSyncService {
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
+    private const val PREF_KEPT_KINDS = "known_field_kinds"
+    private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 7.days
@@ -156,9 +158,9 @@ object SyncYomiSyncService {
         submitDeletedChapters(userId, api)
 
         val pendingDeleted = pendingDeletedCategories(userId)
-        val keptKinds = kindsKeptByServer(api)
+        val keptKinds = kindsKeptByServer(userId, api)
         val knownFields = knownFieldsHeader(keptKinds, userConfig.syncDataCategories.value(userId))
-        val upload = if (knownFields != null) backup.withServerKeptFields(keptKinds, SyncManager.lastPushedAt(userId)) else backup
+        val upload = if (knownFields != null) backup.withServerKeptFields(keptKinds) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
         val answer =
@@ -192,14 +194,35 @@ object SyncYomiSyncService {
         return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
     }
 
-    /** Read on every sync, since the probe result is kept per host and would miss a server that gained the feature. */
-    private suspend fun kindsKeptByServer(api: SyncYomiApi): Set<String> =
-        try {
-            api.keptKinds()
-        } catch (e: IOException) {
-            logger.warn { "SyncYomi capabilities not read, uploading every field: ${e.message}" }
-            emptySet()
+    /**
+     * Read on every sync, since the probe result is kept per host and would miss a server that gained the feature.
+     * An answer that cannot be read is not taken for a server without the feature: the last one of this host is used.
+     */
+    private suspend fun kindsKeptByServer(
+        userId: Int,
+        api: SyncYomiApi,
+    ): Set<String> {
+        val host = userConfig.syncYomiHost.value(userId)
+        val read =
+            try {
+                api.keptKinds()
+            } catch (e: IOException) {
+                logger.warn { "SyncYomi capabilities not read: ${e.message}" }
+                null
+            }
+        if (read != null) {
+            syncPreferences
+                .edit()
+                .putString("${PREF_KEPT_KINDS_HOST}_$userId", host)
+                .putStringSet("${PREF_KEPT_KINDS}_$userId", read)
+                .apply()
+            return read
         }
+        if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) {
+            throw SyncYomiException("Failed to read server capabilities")
+        }
+        return syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet()
+    }
 
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true

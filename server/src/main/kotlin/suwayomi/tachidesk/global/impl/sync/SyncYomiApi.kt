@@ -85,14 +85,19 @@ internal class SyncYomiApi(
         }
     }
 
-    suspend fun keptKinds(): Set<String> {
+    /** Null when the answer cannot be read, which is not the same as a server without the feature. */
+    suspend fun keptKinds(): Set<String>? {
         val answer =
             http.send(
                 GET(url = "$host/api/sync/v2/capabilities", headers = baseHeaders().build()),
                 CAPABILITIES_CALL_TIMEOUT,
-                truncateAt = BODY_LIMIT_BYTES,
+                truncateAt = BODY_LIMIT_BYTES + 1,
             )
-        return if (answer.isSuccessful) knownFieldKinds(answer.text()) else emptySet()
+        return when (answer.code) {
+            HttpStatus.OK.code -> answer.takeUnless { it.body.size > BODY_LIMIT_BYTES }?.text()?.let(::knownFieldKinds)
+            HttpStatus.NOT_FOUND.code -> emptySet()
+            else -> null
+        }
     }
 
     suspend fun postDeletedChapters(keys: Collection<String>): HttpAnswer {

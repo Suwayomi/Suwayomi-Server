@@ -1,5 +1,6 @@
 package suwayomi.tachidesk.global.impl.sync
 
+import kotlinx.serialization.Serializable
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
@@ -27,7 +28,7 @@ class SyncKnownFieldsTest {
     @Test
     fun `the header lists every modelled field except the ones an upload may leave to the server`() {
         assertEquals(
-            "manga=1-9,14,16-17,100-101,103-106,109,112;chapter=1-6,9-13;history=1-2",
+            "manga=1-9,13-14,16-17,100-101,103-106,109,112;chapter=1-13;history=1-2",
             knownFieldsHeader(allKinds, syncsCategories = true),
         )
     }
@@ -50,7 +51,7 @@ class SyncKnownFieldsTest {
 
     @Test
     fun `only the kinds the server accepts are sent`() {
-        assertEquals("chapter=1-6,9-13", knownFieldsHeader(setOf("chapter", "future"), syncsCategories = true))
+        assertEquals("chapter=1-13", knownFieldsHeader(setOf("chapter", "future"), syncsCategories = true))
         assertNull(knownFieldsHeader(emptySet(), syncsCategories = true))
         assertNull(knownFieldsHeader(setOf("future"), syncsCategories = true))
     }
@@ -63,37 +64,20 @@ class SyncKnownFieldsTest {
         assertEquals(emptySet(), knownFieldKinds("""{"features":["parts"],"knownFields":{"kinds":["manga"]}}"""))
         assertEquals(emptySet(), knownFieldKinds("""{"features":["known-fields"]}"""))
         assertEquals(emptySet(), knownFieldKinds("{}"))
-        assertEquals(emptySet(), knownFieldKinds("not json"))
     }
 
     @Test
-    fun `dates stored in seconds are only uploaded for what was added or fetched here since the last upload`() {
-        val lastPushedAt = 1_700_000_000L
-        val old = BackupChapter(url = "/old", dateFetch = 1_600_000_000_000, dateUpload = 1_500_000_000_000)
-        val new = BackupChapter(url = "/new", dateFetch = 1_700_000_005_000, dateUpload = 1_700_000_001_000)
-        val backup =
-            Backup(
-                backupManga =
-                    listOf(
-                        BackupManga(url = "/synced", dateAdded = 1_650_000_000_000, chapters = listOf(old, new)),
-                        BackupManga(url = "/added", dateAdded = 1_700_000_000_000),
-                    ),
-            )
+    fun `capabilities that cannot be read are not taken for a server without the feature`() {
+        assertNull(knownFieldKinds("not json"))
+        assertNull(knownFieldKinds("[]"))
+        assertNull(knownFieldKinds("""{"features":"known-fields"}"""))
+        assertNull(knownFieldKinds(""))
+    }
 
-        val upload = backup.withServerKeptFields(allKinds, lastPushedAt).backupManga
-
-        assertEquals(listOf(0L, 1_700_000_000_000), upload.map { it.dateAdded })
-        assertEquals(listOf(old.copy(dateFetch = 0, dateUpload = 0), new), upload.first().chapters)
-        assertEquals(1_650_000_000_000, backup.backupManga.first().dateAdded)
-        assertEquals(backup, backup.withServerKeptFields(setOf("history"), lastPushedAt))
-        assertEquals(
-            listOf(old, new),
-            backup
-                .withServerKeptFields(setOf("manga"), lastPushedAt)
-                .backupManga
-                .first()
-                .chapters,
-        )
+    @Test
+    fun `no header is sent when a model field has no number to list`() {
+        assertNull(protoNumbersOf(Unnumbered.serializer().descriptor))
+        assertNull(knownFieldsHeader(allKinds, syncsCategories = true, modelled = null))
     }
 
     @Test
@@ -104,19 +88,24 @@ class SyncKnownFieldsTest {
         assertEquals(
             emptyList(),
             backup
-                .withServerKeptFields(allKinds, lastPushedAt = 0)
+                .withServerKeptFields(allKinds)
                 .backupManga
                 .single()
                 .tracking,
         )
-        assertEquals(backup, backup.withServerKeptFields(setOf("chapter"), lastPushedAt = 0))
+        assertEquals(backup, backup.withServerKeptFields(setOf("chapter")))
     }
 
     @Test
-    fun `a first upload carries every date`() {
-        val backup =
-            Backup(backupManga = listOf(BackupManga(url = "/m", dateAdded = 5_000, chapters = listOf(BackupChapter(dateFetch = 7_000)))))
+    fun `every date goes up, also for what the server has never stored`() {
+        val chapter = BackupChapter(url = "/c", dateFetch = 1_600_000_000_000, dateUpload = 1_500_000_000_000)
+        val backup = Backup(backupManga = listOf(BackupManga(url = "/m", dateAdded = 1_650_000_000_000, chapters = listOf(chapter))))
 
-        assertEquals(backup, backup.withServerKeptFields(allKinds, lastPushedAt = 0))
+        assertEquals(backup, backup.withServerKeptFields(allKinds))
     }
+
+    @Serializable
+    private class Unnumbered(
+        val field: Int = 0,
+    )
 }

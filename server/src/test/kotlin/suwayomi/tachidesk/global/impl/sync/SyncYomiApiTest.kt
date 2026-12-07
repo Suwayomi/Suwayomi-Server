@@ -128,6 +128,27 @@ class SyncYomiApiTest {
         }
 
     @Test
+    fun `capabilities that cannot be read are not taken for a server without the feature`() =
+        runTest {
+            val known = """{"features":["known-fields"],"knownFields":{"kinds":["manga"]}}"""
+            val server =
+                FakeSyncServer(
+                    reply(500),
+                    reply(500),
+                    reply(500),
+                    reply(403),
+                    reply(200, "not json"),
+                    reply(200, known + " ".repeat(BODY_LIMIT_BYTES.toInt())),
+                )
+
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertEquals(6, server.requests.size)
+        }
+
+    @Test
     fun `the answer carries the cursor and the flags`() =
         runTest {
             val server =
