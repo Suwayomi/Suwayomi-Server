@@ -264,6 +264,7 @@ object BackupMangaHandler {
         // a newer local copy wins the next upload; categories and tracking are part of the manga's version
         val keepLocalManga =
             syncMode == SyncRestoreMode.ADOPT && dbManga != null && manga.version < dbManga[MangaUserTable.version]
+        val winsNextUpload = syncMode == SyncRestoreMode.CONVERGE && dbManga?.getOrNull(MangaUserTable.version) != null
         val coverChanged =
             dbManga == null ||
                 (!keepLocalManga && manga.thumbnailUrl != null && manga.thumbnailUrl != dbManga[MangaTable.thumbnail_url])
@@ -341,7 +342,7 @@ object BackupMangaHandler {
                             it[chapterFlags] = manga.chapterFlags
                         }
 
-                        if (syncMode == SyncRestoreMode.CONVERGE) {
+                        if (winsNextUpload) {
                             it[lastModifiedAt] = Clock.System.now().epochSeconds
                             it[version] = max(manga.version, dbManga?.get(MangaUserTable.version) ?: 0) + 1
                         } else {
