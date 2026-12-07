@@ -138,15 +138,15 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode = SyncRestoreMode.NONE,
-        mirrorsTracking: Boolean = false,
-    ): String = queueRestore(userId, flags, syncMode, mirrorsTracking) { backup }
+        tracking: SyncTracking = SyncTracking.RECEIVE,
+    ): String = queueRestore(userId, flags, syncMode, tracking) { backup }
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun queueRestore(
         userId: Int,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
-        mirrorsTracking: Boolean = false,
+        tracking: SyncTracking = SyncTracking.RECEIVE,
         load: () -> Backup,
     ): String {
         val restoreId = UUID.randomUUID().toString()
@@ -156,7 +156,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         updateRestoreState(restoreId, BackupRestoreState.Idle)
 
         GlobalScope.launch {
-            runRestore(userId, restoreId, flags, syncMode, mirrorsTracking, load)
+            runRestore(userId, restoreId, flags, syncMode, tracking, load)
         }
 
         return restoreId
@@ -175,13 +175,13 @@ object ProtoBackupImport : ProtoBackupBase() {
         restoreId: String,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
-        mirrorsTracking: Boolean = false,
+        tracking: SyncTracking = SyncTracking.RECEIVE,
         load: () -> Backup,
     ): ValidationResult =
         backupMutex.withLock {
             try {
                 logger.info { "restore($restoreId): restoring..." }
-                performRestore(userId, restoreId, load(), flags, syncMode, mirrorsTracking)
+                performRestore(userId, restoreId, load(), flags, syncMode, tracking)
             } catch (e: Exception) {
                 logger.error(e) { "restore($restoreId): failed due to" }
 
@@ -257,7 +257,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
-        mirrorsTracking: Boolean,
+        tracking: SyncTracking,
     ): ValidationResult {
         val validationResult = validate(userId, backup)
 
@@ -334,11 +334,11 @@ object ProtoBackupImport : ProtoBackupBase() {
                     errors = errors,
                     flags = flags,
                     syncMode = syncMode,
-                    mirrorsTracking = mirrorsTracking,
+                    syncTracking = tracking,
                 )
             }
         }
-        if (errors.isNotEmpty()) restoresWithMangaErrors += id
+        if (syncMode.isSync && errors.isNotEmpty()) restoresWithMangaErrors += id
 
         logger.info {
             """
