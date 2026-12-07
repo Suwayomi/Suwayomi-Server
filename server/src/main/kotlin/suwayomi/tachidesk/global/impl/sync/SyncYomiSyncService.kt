@@ -75,9 +75,12 @@ object SyncYomiSyncService {
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
+    private const val PREF_KEPT_KINDS = "known_field_kinds"
+    private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 24.hours
+    private const val MAX_CAPABILITIES_BYTES = 64L * 1024
     private val pendingDeletionsLock = Any()
 
     @Serializable
@@ -177,9 +180,13 @@ object SyncYomiSyncService {
         if (pendingDeleted.isNotEmpty()) {
             headers.add("X-Sync-Deleted-Categories", pendingDeleted.joinToString(","))
         }
+        val keptKinds = kindsKeptByServer(userId, host, apiKey)
+        val knownFields = knownFieldsHeader(keptKinds, userConfig.syncDataCategories.value(userId))
+        if (knownFields != null) headers.add(KNOWN_FIELDS_HEADER, knownFields)
+        val upload = if (knownFields != null) backup.withServerKeptFields(keptKinds) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
-        val body = BackupRequestBody(backup, ProtoBuf, gzip = true)
+        val body = BackupRequestBody(upload, ProtoBuf, gzip = true)
         val response =
             syncClient()
                 .newCall(POST(url = "$host/api/sync/v2/merge", headers = headers.build(), body = body))
@@ -226,6 +233,66 @@ object SyncYomiSyncService {
 
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
         return SyncResult(remote, changed = changed, protocolV2 = true)
+    }
+
+    /**
+     * Read on every sync, since the probe result is kept per host and would miss a server that gained the feature.
+     * An answer that cannot be read is not taken for a server without the feature: the last one of this host is used.
+     */
+    private suspend fun kindsKeptByServer(
+        userId: Int,
+        host: String,
+        apiKey: String,
+    ): Set<String> {
+        val request = GET(url = "$host/api/sync/v2/capabilities", headers = baseHeaders(apiKey, userId).build())
+        val read =
+            try {
+                syncClient().newCall(request).await().use { response ->
+                    when (response.code) {
+                        HttpStatus.OK.code -> {
+                            response.body
+                                .source()
+                                .takeUnless {
+                                    it.request(
+                                        MAX_CAPABILITIES_BYTES + 1,
+                                    )
+                                }?.readUtf8()
+                                ?.let(::knownFieldKinds)
+                        }
+
+                        HttpStatus.NOT_FOUND.code -> {
+                            emptySet()
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                }
+            } catch (e: IOException) {
+                logger.warn { "SyncYomi capabilities not read: ${e.message}" }
+                null
+            }
+        if (read != null) {
+            syncPreferences
+                .edit()
+                .putString("${PREF_KEPT_KINDS_HOST}_$userId", host)
+                .putStringSet("${PREF_KEPT_KINDS}_$userId", read)
+                .apply()
+            return read
+        }
+        if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) {
+            throw SyncYomiException("Failed to read server capabilities")
+        }
+        return syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet()
+    }
+
+    internal fun forgetServerFeatures(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_KEPT_KINDS_HOST}_$userId")
+            .remove("${PREF_KEPT_KINDS}_$userId")
+            .apply()
     }
 
     // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
