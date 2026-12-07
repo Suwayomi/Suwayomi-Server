@@ -2,6 +2,7 @@ package suwayomi.tachidesk.graphql.server.primitives
 
 import graphql.schema.DataFetchingEnvironment
 import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -15,7 +16,7 @@ import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.andWhere
 
 interface OrderBy<T> {
-    val column: Column<*>
+    val column: ExpressionWithColumnType<*>
 
     fun asCursor(type: T): Cursor
 
@@ -24,7 +25,7 @@ interface OrderBy<T> {
     fun less(cursor: Cursor): Op<Boolean>
 }
 
-interface Order<By : OrderBy<*>> {
+interface Order<By : Any> {
     val by: By
     val byType: SortOrder?
 }
@@ -54,6 +55,9 @@ fun SortOrder?.maybeSwap(value: Any?): SortOrder =
         this ?: SortOrder.ASC
     }
 
+// Cursor comparisons require the id tie-break to follow the first key direction.
+fun <By : Any> List<Order<By>>.cursorOrderType(): SortOrder = firstOrNull()?.byType ?: SortOrder.ASC
+
 fun <T> Query.applyBeforeAfter(
     before: Cursor?,
     after: Cursor?,
@@ -77,15 +81,14 @@ fun <T> Query.applyBeforeAfter(
     }
 }
 
-fun <T : OrderBy<*>, Id : Any> Query.applySort(
+fun <T : OrderBy<*>> Query.applySort(
     sort: List<Order<T>>,
-    before: Id?,
-    last: Id?,
+    last: Int?,
     reverse: Boolean = false,
 ): Query {
     sort.forEach { order ->
         val orderByColumn = order.by.column
-        val orderType = order.byType.maybeSwap(last ?: before)
+        val orderType = order.byType.maybeSwap(last)
 
         val finalOrderType =
             if (reverse) {
@@ -131,14 +134,13 @@ data class PaginationNeeds(
 
 fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
     sort: List<Order<T>>,
-    before: Cursor?,
     last: Int?,
     needs: PaginationNeeds,
     selectValue: (resultRow: ResultRow?) -> V?,
 ): PaginationInfo<V> {
     val baseQuery = this.copy()
 
-    this.applySort(sort, before, last)
+    this.applySort(sort, last)
 
     return PaginationInfo(
         total = if (needs.total) baseQuery.count() else 0,
@@ -146,7 +148,7 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
             if (needs.bounds) {
                 baseQuery
                     .copy()
-                    .applySort(sort, before, last)
+                    .applySort(sort, last = null)
                     .limit(1)
                     .firstOrNull()
                     ?.let(selectValue)
@@ -157,7 +159,7 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
             if (needs.bounds) {
                 baseQuery
                     .copy()
-                    .applySort(sort, before, last, true)
+                    .applySort(sort, last = null, reverse = true)
                     .limit(1)
                     .firstOrNull()
                     ?.let(selectValue)
@@ -169,15 +171,14 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
 
 fun <T : OrderBy<*>, Id : Any> Query.applySortAndGetPaginationInfo(
     sort: List<Order<T>>,
-    before: Cursor?,
     last: Int?,
     idColumn: Column<EntityID<Id>>,
     needs: PaginationNeeds,
-): PaginationInfo<Id> = applySortAndGetPaginationInfo(sort, before, last, needs) { it?.get(idColumn)?.value }
+): PaginationInfo<Id> = applySortAndGetPaginationInfo(sort, last, needs) { it?.get(idColumn)?.value }
 
 @JvmName("greaterNotUniqueIntKey")
 fun <T : Comparable<T>> greaterNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<EntityID<Int>>,
     cursor: Cursor,
     toValue: (String) -> T,
@@ -185,7 +186,7 @@ fun <T : Comparable<T>> greaterNotUnique(
 
 @JvmName("greaterNotUniqueLongKey")
 fun <T : Comparable<T>> greaterNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<EntityID<Long>>,
     cursor: Cursor,
     toValue: (String) -> T,
@@ -199,7 +200,7 @@ fun greaterNotUnique(
 ): Op<Boolean> = greaterNotUniqueImpl(column, idColumn, cursor, String::toInt, String::toInt)
 
 private fun <K : Comparable<K>, V : Comparable<V>> greaterNotUniqueImpl(
-    column: Column<V>,
+    column: ExpressionWithColumnType<V>,
     idColumn: Column<EntityID<K>>,
     cursor: Cursor,
     toKey: (String) -> K,
@@ -225,7 +226,7 @@ private fun <K : Comparable<K>, V : Comparable<V>> greaterNotUniqueImpl(
 
 @JvmName("greaterNotUniqueStringKey")
 fun <T : Comparable<T>> greaterNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<String>,
     cursor: Cursor,
     toValue: (String) -> T,
@@ -237,7 +238,7 @@ fun <T : Comparable<T>> greaterNotUnique(
 
 @JvmName("lessNotUniqueIntKey")
 fun <T : Comparable<T>> lessNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<EntityID<Int>>,
     cursor: Cursor,
     toValue: (String) -> T,
@@ -245,7 +246,7 @@ fun <T : Comparable<T>> lessNotUnique(
 
 @JvmName("lessNotUniqueLongKey")
 fun <T : Comparable<T>> lessNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<EntityID<Long>>,
     cursor: Cursor,
     toValue: (String) -> T,
@@ -259,7 +260,7 @@ fun lessNotUnique(
 ): Op<Boolean> = lessNotUniqueImpl(column, idColumn, cursor, String::toInt, String::toInt)
 
 private fun <K : Comparable<K>, V : Comparable<V>> lessNotUniqueImpl(
-    column: Column<V>,
+    column: ExpressionWithColumnType<V>,
     idColumn: Column<EntityID<K>>,
     cursor: Cursor,
     toKey: (String) -> K,
@@ -285,7 +286,7 @@ private fun <K : Comparable<K>, V : Comparable<V>> lessNotUniqueImpl(
 
 @JvmName("lessNotUniqueStringKey")
 fun <T : Comparable<T>> lessNotUnique(
-    column: Column<T>,
+    column: ExpressionWithColumnType<T>,
     idColumn: Column<String>,
     cursor: Cursor,
     toValue: (String) -> T,
