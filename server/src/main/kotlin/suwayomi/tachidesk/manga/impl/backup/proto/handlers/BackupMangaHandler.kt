@@ -107,7 +107,7 @@ object BackupMangaHandler {
                         artist = mangaRow[MangaTable.artist],
                         author = mangaRow[MangaTable.author],
                         description = mangaRow[MangaTable.description],
-                        genre = mangaRow[MangaTable.genre]?.split(", ") ?: emptyList(),
+                        genre = mangaRow[MangaTable.genre]?.split(", ")?.filter { it.isNotEmpty() } ?: emptyList(),
                         status = MangaStatus.valueOf(mangaRow[MangaTable.status]).value,
                         thumbnailUrl = mangaRow[MangaTable.thumbnail_url],
                         dateAdded = mangaRow[MangaUserTable.inLibraryAt].seconds.inWholeMilliseconds,
@@ -290,7 +290,7 @@ object BackupMangaHandler {
 
                                 it[sourceReference] = manga.source
 
-                                it[initialized] = manga.description != null
+                                it[initialized] = manga.isInitialized(syncMode)
 
                                 it[memo] = Json.decodeFromString<JsonObject>(manga.memo.decodeToString())
                             }.value
@@ -312,7 +312,7 @@ object BackupMangaHandler {
                             }
                             it[updateStrategy] = manga.updateStrategy.name
 
-                            it[initialized] = dbManga[initialized] || manga.description != null
+                            it[initialized] = manga.isInitialized(syncMode, dbManga[initialized])
 
                             it[memo] = Json.decodeFromString<JsonObject>(manga.memo.decodeToString())
                         }
@@ -380,6 +380,16 @@ object BackupMangaHandler {
 
         // TODO: insert/merge history
     }
+
+    private fun BackupManga.isInitialized(
+        syncMode: SyncRestoreMode,
+        heldInitialized: Boolean = false,
+    ): Boolean =
+        when (syncMode) {
+            SyncRestoreMode.ADOPT -> initialized
+            SyncRestoreMode.CONVERGE -> heldInitialized || initialized
+            SyncRestoreMode.NONE -> heldInitialized || initialized || description != null
+        }
 
     private fun getMangaChapterToRestoreInfo(
         mangaId: Int,

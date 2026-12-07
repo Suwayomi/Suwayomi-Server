@@ -112,4 +112,27 @@ class SyncRestoreEchoTest : ApplicationTest() {
 
         assertEquals(6, held("held").version)
     }
+
+    @Test
+    fun `a manga received without genres is held without any`() {
+        restore(serverManga("genreless"), SyncRestoreMode.ADOPT)
+
+        assertEquals(emptyList(), held("genreless").genre)
+    }
+
+    @Test
+    fun `a synced manga keeps the initialized flag of the server whatever its description`() {
+        restore(serverManga("initialized").copy(initialized = true), SyncRestoreMode.ADOPT)
+        restore(serverManga("described").copy(description = "text"), SyncRestoreMode.ADOPT)
+
+        assertEquals(true, held("initialized").initialized)
+        assertEquals(false, held("described").initialized)
+    }
+
+    @Test
+    fun `a restored backup file still counts a described manga as initialized`() {
+        restore(serverManga("file").copy(description = "text"), SyncRestoreMode.NONE)
+
+        assertEquals(true, held("file").initialized)
+    }
 }
