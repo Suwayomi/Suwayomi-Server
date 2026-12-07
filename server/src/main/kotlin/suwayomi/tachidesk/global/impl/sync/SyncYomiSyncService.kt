@@ -20,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.backup.proto.SyncTracking
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
@@ -66,7 +67,8 @@ object SyncYomiSyncService {
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
-        val tracksBothWays: Boolean = false,
+        val tracking: SyncTracking = SyncTracking.RECEIVE,
+        val namesTrackers: Boolean = false,
         val trackingBaseline: String? = null,
     )
 
@@ -81,6 +83,7 @@ object SyncYomiSyncService {
     private const val PREF_TRACKING_BASELINE_ASKED = "tracking_baseline_asked"
     private const val PREF_KEPT_KINDS = "known_field_kinds"
     private const val PREF_MERGES_TRACKERS = "server_merges_trackers"
+    private const val PREF_KEEPS_UNSTATED_LISTS = "server_keeps_unstated_lists"
     private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
@@ -188,8 +191,10 @@ object SyncYomiSyncService {
         val features = featuresOfServer(userId, host, apiKey)
         val baseline = trackingBaselineId(host, apiKey)
         val wantsTrackers = features.mergesTrackers && syncData.includesTracking && canNameFields
-        if (!syncData.includesTracking) syncPreferences.edit().remove("${PREF_TRACKING_BASELINE}_$userId").apply()
-        val namesTrackers = wantsTrackers && holdsTrackingBaseline(userId, baseline)
+        val holdsBaseline = wantsTrackers && holdsTrackingBaseline(userId, baseline)
+        val namesTrackers = holdsBaseline && !syncData.addsManga
+        if (!syncData.includesTracking || (holdsBaseline && syncData.addsManga)) dropTrackingBaseline(userId)
+        val pullsBaseline = wantsTrackers && !holdsBaseline && full
         val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId), namesTrackers)
         if (knownFields != null) headers.add(KNOWN_FIELDS_HEADER, knownFields)
         if (namesTrackers) headers.add(KNOWN_TRACKERS_HEADER, knownTrackersHeader())
@@ -246,8 +251,14 @@ object SyncYomiSyncService {
             remote,
             changed = changed,
             protocolV2 = true,
-            tracksBothWays = namesTrackers,
-            trackingBaseline = baseline.takeIf { wantsTrackers && !namesTrackers && full },
+            tracking =
+                when {
+                    pullsBaseline -> SyncTracking.BASELINE
+                    namesTrackers && features.keepsUnstatedLists -> SyncTracking.MIRROR
+                    else -> SyncTracking.RECEIVE
+                },
+            namesTrackers = namesTrackers,
+            trackingBaseline = baseline.takeIf { pullsBaseline || namesTrackers },
         )
     }
 
@@ -267,15 +278,36 @@ object SyncYomiSyncService {
         baseline: String,
         held: Boolean,
     ) {
-        val key = if (held) PREF_TRACKING_BASELINE else PREF_TRACKING_BASELINE_ASKED
-        syncPreferences.edit().putString("${key}_$userId", baseline).apply()
+        if (!held) logger.warn { "Tracking of user $userId syncs one way until every manga of a full sync is restored" }
+        syncPreferences
+            .edit()
+            .apply {
+                if (held) putString("${PREF_TRACKING_BASELINE}_$userId", baseline) else remove("${PREF_TRACKING_BASELINE}_$userId")
+                if (held) {
+                    remove(
+                        "${PREF_TRACKING_BASELINE_ASKED}_$userId",
+                    )
+                } else {
+                    putString("${PREF_TRACKING_BASELINE_ASKED}_$userId", baseline)
+                }
+            }.apply()
+    }
+
+    /** Given up before an answer is restored, so an answer that is never applied in full leaves no claim to hold it. */
+    internal fun dropTrackingBaseline(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_TRACKING_BASELINE}_$userId")
+            .remove("${PREF_TRACKING_BASELINE_ASKED}_$userId")
+            .apply()
     }
 
     private fun owesTrackingBaseline(userId: Int): Boolean {
         val host = userConfig.syncYomiHost.value(userId)
         if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) return false
         if (!syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false) ||
-            !userConfig.syncDataTracking.value(userId)
+            !userConfig.syncDataTracking.value(userId) ||
+            !userConfig.syncDataManga.value(userId)
         ) {
             return false
         }
@@ -325,6 +357,7 @@ object SyncYomiSyncService {
                 .putString("${PREF_KEPT_KINDS_HOST}_$userId", host)
                 .putStringSet("${PREF_KEPT_KINDS}_$userId", read.keptKinds)
                 .putBoolean("${PREF_MERGES_TRACKERS}_$userId", read.mergesTrackers)
+                .putBoolean("${PREF_KEEPS_UNSTATED_LISTS}_$userId", read.keepsUnstatedLists)
                 .apply()
             return read
         }
@@ -334,6 +367,7 @@ object SyncYomiSyncService {
         return ServerFeatures(
             syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet(),
             syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false),
+            syncPreferences.getBoolean("${PREF_KEEPS_UNSTATED_LISTS}_$userId", false),
         )
     }
 
@@ -343,6 +377,7 @@ object SyncYomiSyncService {
             .remove("${PREF_KEPT_KINDS_HOST}_$userId")
             .remove("${PREF_KEPT_KINDS}_$userId")
             .remove("${PREF_MERGES_TRACKERS}_$userId")
+            .remove("${PREF_KEEPS_UNSTATED_LISTS}_$userId")
             .remove("${PREF_TRACKING_BASELINE}_$userId")
             .remove("${PREF_TRACKING_BASELINE_ASKED}_$userId")
             .apply()

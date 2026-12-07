@@ -17,6 +17,7 @@ internal const val KNOWN_TRACKERS_HEADER = "X-Sync-Known-Trackers"
 
 private const val KNOWN_FIELDS_FEATURE = "known-fields"
 private const val KNOWN_TRACKERS_FEATURE = "known-trackers"
+private const val KEEPS_UNSTATED_LISTS_FEATURE = "keeps-unstated-lists"
 private const val MANGA_CATEGORIES_FIELD = 17
 private const val MANGA_TRACKING_FIELD = 18
 
@@ -59,6 +60,7 @@ private class KnownFields(
 internal class ServerFeatures(
     val keptKinds: Set<String>,
     val mergesTrackers: Boolean,
+    val keepsUnstatedLists: Boolean = false,
 )
 
 /** Null when the answer cannot be read, which is not the same as a server without the features. */
@@ -72,6 +74,7 @@ internal fun serverFeatures(capabilities: String): ServerFeatures? {
     return ServerFeatures(
         keptKinds = if (KNOWN_FIELDS_FEATURE in parsed.features) parsed.knownFields.kinds.toSet() else emptySet(),
         mergesTrackers = KNOWN_TRACKERS_FEATURE in parsed.features,
+        keepsUnstatedLists = KEEPS_UNSTATED_LISTS_FEATURE in parsed.features,
     )
 }
 

@@ -24,6 +24,7 @@ import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupMangaHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
@@ -60,6 +61,7 @@ class SyncTrackingBaselineTest : ApplicationTest() {
         )
 
         val merges = mutableListOf<Merge>()
+        var keepsUnstatedLists = true
         private val stores = mutableMapOf<String, LinkedHashMap<String, Stored>>()
         private var seq = 10L
         private val server =
@@ -91,16 +93,17 @@ class SyncTrackingBaselineTest : ApplicationTest() {
             key: String = "key",
         ) = tracking(url, key).map { it.syncId }.sorted()
 
-        fun version(url: String) = stores["key"]?.get(url)?.manga?.version
+        fun manga(url: String) = stores.getValue("key").getValue(url).manga
+
+        private fun capabilities(): String {
+            val features = listOfNotNull("known-fields", "known-trackers", "keeps-unstated-lists".takeIf { keepsUnstatedLists })
+            return """{"features":[${features.joinToString(",") { "\"$it\"" }}],"knownFields":{"kinds":["manga","chapter","history"]}}"""
+        }
 
         private fun answer(exchange: HttpExchange) {
             when (exchange.requestURI.path) {
                 "/api/sync/v2/capabilities" -> {
-                    respond(
-                        exchange,
-                        """{"features":["known-fields","known-trackers"],"knownFields":{"kinds":["manga","chapter","history"]}}"""
-                            .toByteArray(),
-                    )
+                    respond(exchange, capabilities().toByteArray())
                 }
 
                 "/api/sync/v2/merge" -> {
@@ -233,6 +236,7 @@ class SyncTrackingBaselineTest : ApplicationTest() {
         version: Long,
         vararg tracking: BackupTracking,
         favorite: Boolean = true,
+        url: String = this.url,
     ) = BackupManga(
         source = 0,
         url = url,
@@ -261,7 +265,8 @@ class SyncTrackingBaselineTest : ApplicationTest() {
 
     private fun settled() = assertIs<SyncManager.SyncState.Success>(sync())
 
-    private fun mangaId() = transaction { MangaTable.selectAll().where { MangaTable.url eq url }.single()[MangaTable.id] }
+    private fun mangaId(url: String = this.url) =
+        transaction { MangaTable.selectAll().where { MangaTable.url eq url }.single()[MangaTable.id] }
 
     private fun localVersion() =
         transaction {
@@ -282,30 +287,32 @@ class SyncTrackingBaselineTest : ApplicationTest() {
         assertTrue(localVersion() > before, "an edit here raises the version")
     }
 
-    private fun localScores(): Map<Int, Double> =
+    private fun localScores(url: String = this.url): Map<Int, Double> =
         transaction {
             TrackRecordTable
                 .selectAll()
-                .where { TrackRecordTable.user eq userId }
+                .where { (TrackRecordTable.user eq userId) and (TrackRecordTable.mangaId eq mangaId(url)) }
                 .associate { it[TrackRecordTable.trackerId] to it[TrackRecordTable.score] }
         }
 
     private fun holdHere(
         version: Long,
         vararg scores: Pair<Int, Double>,
+        url: String = this.url,
+        addedAt: Long = 1_650_000_000,
     ) {
         transaction {
             val id =
                 MangaTable.insertAndGetId {
                     it[title] = "tracked"
-                    it[MangaTable.url] = this@SyncTrackingBaselineTest.url
+                    it[MangaTable.url] = url
                     it[sourceReference] = 0
                 }
             MangaUserTable.insert {
                 it[manga] = id
                 it[user] = userId
                 it[inLibrary] = true
-                it[inLibraryAt] = 1_650_000_000
+                it[inLibraryAt] = addedAt
                 it[isSyncing] = true
             }
             scores.forEach { (tracker, trackerScore) ->
@@ -485,5 +492,109 @@ class SyncTrackingBaselineTest : ApplicationTest() {
 
         assertEquals(listOf(9f), server.tracking(url).map { it.score })
         assertEquals(mapOf(1 to 9.0), localScores())
+    }
+
+    @Test
+    fun `a tracker linked only here survives the baseline pull, reaches the server and is not mirrored away`() {
+        holdHere(5, 2 to 7.0)
+        server.hold(serverManga(5, entry(1)))
+
+        settled()
+        settled()
+
+        assertEquals(listOf(1, 2), server.trackers(url))
+        val chapter = BackupChapter(url = "/c/1", name = "1", version = 1, lastModifiedAt = 1_700_000_500)
+        server.hold(server.manga(url).copy(chapters = listOf(chapter)))
+        settled()
+        assertEquals(listOf(1, 2), localScores().keys.sorted())
+        editHere()
+        settled()
+        assertEquals(listOf(1, 2), server.trackers(url))
+    }
+
+    @Test
+    fun `a delta that was not restored gives up the baseline before an edit here can unlink its tracker`() {
+        joined(entry(1))
+        server.hold(serverManga(6, entry(1), entry(3)))
+        mockkObject(ProtoBackupImport)
+        every { ProtoBackupImport.restore(any(), any<Backup>(), any(), any(), any()) } throws IllegalStateException("boom")
+        sync()
+        unmockkAll()
+        assertEquals(false, preferences.contains("tracking_baseline_$userId"))
+
+        editHere()
+        settled()
+        editHere()
+        settled()
+
+        assertEquals(listOf(1, 3), server.trackers(url))
+    }
+
+    @Test
+    fun `a tracker linked elsewhere without a higher version is still stored here`() {
+        joined(entry(1))
+        server.hold(serverManga(5, entry(1), entry(3)).copy(lastModifiedAt = 1_700_000_900))
+
+        settled()
+
+        assertEquals(listOf(1, 3), localScores().keys.sorted())
+        editHere()
+        settled()
+        assertEquals(listOf(1, 3), server.trackers(url))
+    }
+
+    @Test
+    fun `a manga removed on both sides takes the tracker it got elsewhere before it is added again here`() {
+        joined()
+        server.hold(serverManga(6, favorite = false))
+        settled()
+        server.hold(serverManga(7, entry(1), favorite = false))
+        settled()
+
+        editHere()
+        settled()
+
+        assertEquals(listOf(1), server.trackers(url))
+    }
+
+    @Test
+    fun `no baseline is held while manga are not synced`() {
+        userSettings.set(userId, userConfig.syncDataManga, false)
+        server.hold(serverManga(5, entry(1)))
+
+        settled()
+        settled()
+
+        assertEquals(false, preferences.contains("tracking_baseline_$userId"))
+        assertEquals(listOf<String?>(null, null), server.merges.map { it.knownTrackers })
+    }
+
+    @Test
+    fun `a tracker missing from a winning copy stays here when the server may have stored an unstated list as empty`() {
+        server.keepsUnstatedLists = false
+        joined(entry(1), entry(2))
+        server.hold(serverManga(6, entry(2)))
+
+        settled()
+
+        assertEquals(listOf(1, 2), localScores().keys.sorted())
+    }
+
+    @Test
+    fun `a manga added here that the server already tracks is pulled before its upload can decide its trackers`() {
+        val added = "/sync-tracking-baseline/added"
+        joined(entry(1))
+        server.hold(serverManga(1, entry(3), url = added))
+        server.merges.clear()
+        holdHere(1, url = added, addedAt = System.currentTimeMillis() / 1000)
+        preferences.edit().putLong("last_pushed_at_$userId", System.currentTimeMillis() / 1000 - 5).apply()
+
+        settled()
+        settled()
+
+        assertEquals(listOf(3), server.trackers(added))
+        assertEquals(listOf(3), localScores(added).keys.sorted())
+        assertEquals(null, server.merges[0].knownTrackers)
+        assertEquals(true, server.merges[1].full)
     }
 }

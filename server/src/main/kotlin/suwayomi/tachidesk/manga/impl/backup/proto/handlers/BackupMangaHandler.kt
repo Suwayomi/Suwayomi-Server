@@ -38,6 +38,7 @@ import suwayomi.tachidesk.manga.impl.Manga.clearThumbnail
 import suwayomi.tachidesk.manga.impl.Manga.modifyMangasMetas
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.SyncRestoreMode
+import suwayomi.tachidesk.manga.impl.backup.proto.SyncTracking
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
@@ -228,7 +229,7 @@ object BackupMangaHandler {
         errors: MutableList<Pair<Date, String>>,
         flags: BackupFlags,
         syncMode: SyncRestoreMode = SyncRestoreMode.NONE,
-        mirrorsTracking: Boolean = false,
+        syncTracking: SyncTracking = SyncTracking.RECEIVE,
     ) {
         val chapters = backupManga.chapters
         val categories = backupManga.categories
@@ -238,7 +239,7 @@ object BackupMangaHandler {
         val dbCategoryIds = categories.mapNotNull { categoryMapping[it] }
 
         try {
-            restoreMangaData(userId, backupManga, chapters, dbCategoryIds, history, tracking, flags, syncMode, mirrorsTracking)
+            restoreMangaData(userId, backupManga, chapters, dbCategoryIds, history, tracking, flags, syncMode, syncTracking)
         } catch (e: Exception) {
             val sourceName = sourceMapping[backupManga.source] ?: backupManga.source.toString()
             errors.add(Date() to "${backupManga.title} [$sourceName]: ${e.message}")
@@ -254,7 +255,7 @@ object BackupMangaHandler {
         tracks: List<BackupTracking>,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
-        mirrorsTracking: Boolean,
+        syncTracking: SyncTracking,
     ) {
         val dbManga =
             transaction {
@@ -375,7 +376,7 @@ object BackupMangaHandler {
                 }
 
                 if (flags.includeTracking) {
-                    trackingRestore(syncMode, mirrorsTracking, keepLocalManga)?.let { restoreTracking(userId, mangaId, tracks, it) }
+                    trackingRestore(syncMode, syncTracking, keepLocalManga)?.let { restoreTracking(userId, mangaId, tracks, it) }
                 }
 
                 mangaId
@@ -617,6 +618,7 @@ object BackupMangaHandler {
         FILE,
         ADD_MISSING,
         MERGE,
+        MERGE_AND_RAISE,
         MIRROR,
     }
 
@@ -647,7 +649,7 @@ object BackupMangaHandler {
                             null
                         }
 
-                        TrackingRestore.MERGE, TrackingRestore.MIRROR -> {
+                        TrackingRestore.MERGE, TrackingRestore.MERGE_AND_RAISE, TrackingRestore.MIRROR -> {
                             track.also { it.id = dbTrack.id }
                         }
 
@@ -663,26 +665,62 @@ object BackupMangaHandler {
 
         Tracker.updateTrackRecords(userId, existingTracks)
         Tracker.insertTrackRecords(userId, newTracks)
+        val heldOnlyHere = dbTrackRecordsByTrackerId.keys - received.map { it.tracker_id }.toSet()
+        if (rule == TrackingRestore.MERGE_AND_RAISE && heldOnlyHere.isNotEmpty()) {
+            raiseAboveServerCopy(userId, mangaId)
+        }
         if (rule == TrackingRestore.MIRROR) {
-            val unlinkedElsewhere = dbTrackRecordsByTrackerId.keys - received.map { it.tracker_id }.toSet()
             transaction {
                 TrackRecordTable.deleteWhere {
                     (TrackRecordTable.user eq userId) and (TrackRecordTable.mangaId eq mangaId) and
-                        (TrackRecordTable.trackerId inList unlinkedElsewhere)
+                        (TrackRecordTable.trackerId inList heldOnlyHere)
                 }
             }
         }
     }
 
+    /** A tracker linked here before the server's tracking was pulled never went up, and only a copy that wins the next upload carries it. */
+    private fun raiseAboveServerCopy(
+        userId: Int,
+        mangaId: Int,
+    ) = transaction {
+        val row = (MangaUserTable.user eq userId) and (MangaUserTable.manga eq mangaId)
+        val held = MangaUserTable.select(MangaUserTable.version).where { row }.firstOrNull() ?: return@transaction
+        MangaUserTable.update({ row }) {
+            it[version] = held[version] + 1
+            it[lastModifiedAt] = Clock.System.now().epochSeconds
+        }
+    }
+
+    internal fun tracksDiffer(
+        userId: Int,
+        mangaId: Int,
+        tracks: List<BackupTracking>,
+        mirrors: Boolean,
+    ): Boolean {
+        val held =
+            Tracker
+                .getTrackRecordsByMangaId(userId, mangaId)
+                .mapNotNull { it.record?.toTrack() }
+                .associate { it.tracker_id to it.toTrackRecordDataClass().forComparison() }
+        val received =
+            tracks
+                .map { it.toTrack(mangaId) }
+                .filter { TrackerManager.getTracker(it.tracker_id) != null }
+                .associate { it.tracker_id to it.toTrackRecordDataClass().forComparison() }
+        return received.any { (tracker, entry) -> held[tracker] != entry } || (mirrors && (held.keys - received.keys).isNotEmpty())
+    }
+
     private fun trackingRestore(
         syncMode: SyncRestoreMode,
-        mirrorsTracking: Boolean,
+        syncTracking: SyncTracking,
         keepLocalManga: Boolean,
     ): TrackingRestore? =
         when {
             !syncMode.isSync -> TrackingRestore.FILE
-            keepLocalManga -> TrackingRestore.ADD_MISSING.takeUnless { mirrorsTracking }
-            mirrorsTracking && syncMode == SyncRestoreMode.ADOPT -> TrackingRestore.MIRROR
+            keepLocalManga -> TrackingRestore.ADD_MISSING.takeUnless { syncTracking == SyncTracking.MIRROR }
+            syncTracking == SyncTracking.MIRROR && syncMode == SyncRestoreMode.ADOPT -> TrackingRestore.MIRROR
+            syncTracking == SyncTracking.BASELINE -> TrackingRestore.MERGE_AND_RAISE
             else -> TrackingRestore.MERGE
         }
 

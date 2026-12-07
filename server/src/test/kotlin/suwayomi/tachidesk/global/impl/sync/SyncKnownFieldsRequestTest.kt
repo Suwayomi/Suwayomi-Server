@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.backup.proto.SyncTracking
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
@@ -261,7 +262,7 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
                 .single()
                 .tracking,
         )
-        assertEquals(false, without.tracksBothWays)
+        assertEquals(false, without.namesTrackers)
         assertEquals("1-5,7,11", merges[1].knownTrackers)
         assertEquals(knownFieldsHeader(kinds, syncsCategories, namesTrackers = true), merges[1].knownFields)
         assertEquals(
@@ -271,8 +272,9 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
                 .single()
                 .tracking,
         )
-        assertEquals(true, with.tracksBothWays)
-        assertNull(with.trackingBaseline)
+        assertEquals(true, with.namesTrackers)
+        assertEquals(trackingBaselineId(userConfig.syncYomiHost.value(userId), "key"), with.trackingBaseline)
+        assertEquals(SyncTracking.RECEIVE, with.tracking)
     }
 
     @Test
