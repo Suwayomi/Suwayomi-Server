@@ -70,17 +70,22 @@ internal fun knownFieldsHeader(
         }.joinToString(";")
         .ifEmpty { null }
 
-/** A date this server stores in seconds is the server's own unless the manga was added, or the chapter fetched, here since the last upload. */
+/**
+ * A date this server stores in seconds is the server's own unless the manga was added, or the chapter fetched, here
+ * since the last upload, and the server replaces tracking whole, so sending the part this server holds would drop the rest.
+ */
 internal fun Backup.withServerKeptFields(
     kinds: Set<String>,
     lastPushedAt: Long,
 ): Backup {
     fun isFromHere(millis: Long) = millis / 1000 >= lastPushedAt
+    val keepsManga = "manga" in kinds
     return copy(
         backupManga =
             backupManga.map { manga ->
                 manga.copy(
-                    dateAdded = if ("manga" !in kinds || isFromHere(manga.dateAdded)) manga.dateAdded else 0,
+                    dateAdded = if (!keepsManga || isFromHere(manga.dateAdded)) manga.dateAdded else 0,
+                    tracking = if (keepsManga) emptyList() else manga.tracking,
                     chapters =
                         manga.chapters.map { chapter ->
                             if ("chapter" !in kinds ||
