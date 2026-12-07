@@ -121,6 +121,11 @@ object ProtoBackupImport : ProtoBackupBase() {
         )
     }
 
+    private val restoresWithMangaErrors = ConcurrentHashMap.newKeySet<String>()
+
+    /** A restore still ends in success when single manga failed, so a caller that needs every manga applied asks here, once. */
+    fun hadMangaErrors(restoreId: String): Boolean = restoresWithMangaErrors.remove(restoreId)
+
     fun restore(
         userId: Int,
         sourceStream: InputStream,
@@ -133,13 +138,15 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode = SyncRestoreMode.NONE,
-    ): String = queueRestore(userId, flags, syncMode) { backup }
+        mirrorsTracking: Boolean = false,
+    ): String = queueRestore(userId, flags, syncMode, mirrorsTracking) { backup }
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun queueRestore(
         userId: Int,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        mirrorsTracking: Boolean = false,
         load: () -> Backup,
     ): String {
         val restoreId = UUID.randomUUID().toString()
@@ -149,7 +156,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         updateRestoreState(restoreId, BackupRestoreState.Idle)
 
         GlobalScope.launch {
-            runRestore(userId, restoreId, flags, syncMode, load)
+            runRestore(userId, restoreId, flags, syncMode, mirrorsTracking, load)
         }
 
         return restoreId
@@ -168,12 +175,13 @@ object ProtoBackupImport : ProtoBackupBase() {
         restoreId: String,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        mirrorsTracking: Boolean = false,
         load: () -> Backup,
     ): ValidationResult =
         backupMutex.withLock {
             try {
                 logger.info { "restore($restoreId): restoring..." }
-                performRestore(userId, restoreId, load(), flags, syncMode)
+                performRestore(userId, restoreId, load(), flags, syncMode, mirrorsTracking)
             } catch (e: Exception) {
                 logger.error(e) { "restore($restoreId): failed due to" }
 
@@ -249,6 +257,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        mirrorsTracking: Boolean,
     ): ValidationResult {
         val validationResult = validate(userId, backup)
 
@@ -325,9 +334,11 @@ object ProtoBackupImport : ProtoBackupBase() {
                     errors = errors,
                     flags = flags,
                     syncMode = syncMode,
+                    mirrorsTracking = mirrorsTracking,
                 )
             }
         }
+        if (errors.isNotEmpty()) restoresWithMangaErrors += id
 
         logger.info {
             """
