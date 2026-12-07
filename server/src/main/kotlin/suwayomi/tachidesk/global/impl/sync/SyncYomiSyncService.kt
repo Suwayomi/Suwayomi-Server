@@ -179,7 +179,7 @@ object SyncYomiSyncService {
         }
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
-        val body = BackupRequestBody(backup, ProtoBuf, gzip = true)
+        val body = BackupRequestBody(backup.withoutUnnamedSources(), ProtoBuf, gzip = true)
         val response =
             syncClient()
                 .newCall(POST(url = "$host/api/sync/v2/merge", headers = headers.build(), body = body))
@@ -227,6 +227,9 @@ object SyncYomiSyncService {
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
         return SyncResult(remote, changed = changed, protocolV2 = true)
     }
+
+    /** A source has no name only when its extension is not installed here, and uploading it would replace the name another device gave. */
+    private fun Backup.withoutUnnamedSources() = copy(backupSources = backupSources.filter { it.name.isNotEmpty() })
 
     // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
     suspend fun needsFullSync(userId: Int): Boolean {
