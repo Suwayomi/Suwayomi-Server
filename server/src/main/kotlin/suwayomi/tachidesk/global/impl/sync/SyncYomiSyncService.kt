@@ -26,6 +26,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -63,7 +64,9 @@ object SyncYomiSyncService {
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
+    private const val PREF_ANSWERED_SERVER = "merge_answered_server"
     private const val PREF_KEPT_KINDS = "known_field_kinds"
+    private const val PREF_MERGES_TRACKERS = "server_merges_trackers"
     private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
@@ -153,20 +156,30 @@ object SyncYomiSyncService {
         setSyncState: (SyncManager.SyncState) -> Unit,
     ): SyncResult {
         val backup = syncData.backup ?: return SyncResult(null, changed = false, protocolV2 = true)
+        val host = userConfig.syncYomiHost.value(userId)
+        val apiKey = userConfig.syncYomiApiKey.value(userId)
         val api = api(userId)
 
         submitDeletedChapters(userId, api)
 
         val pendingDeleted = pendingDeletedCategories(userId)
-        val keptKinds = kindsKeptByServer(userId, api)
-        val knownFields = knownFieldsHeader(keptKinds, userConfig.syncDataCategories.value(userId))
-        val upload = if (knownFields != null) backup.withServerKeptFields(keptKinds) else backup
+        val features = featuresOfServer(userId, host, api)
+        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId))
+        val namesTrackers = features.mergesTrackers && userConfig.syncDataTracking.value(userId) && holdsTrackingOf(userId, host, apiKey)
+        val upload = if (knownFields != null) backup.withServerKeptFields(features.keptKinds, namesTrackers) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
         val answer =
             try {
                 api.merge(
-                    MergeRequest(upload, syncCursor(userId), full, deletedCategories = pendingDeleted, knownFields = knownFields),
+                    MergeRequest(
+                        upload,
+                        syncCursor(userId),
+                        full,
+                        deletedCategories = pendingDeleted,
+                        knownFields = knownFields,
+                        knownTrackers = if (namesTrackers) knownTrackersHeader() else null,
+                    ),
                     onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
                 )
             } catch (e: SyncYomiException) {
@@ -177,6 +190,7 @@ object SyncYomiSyncService {
         syncPreferences
             .edit()
             .putLong("${PREF_CURSOR}_$userId", answer.cursor)
+            .putString("${PREF_ANSWERED_SERVER}_$userId", serverId(host, apiKey))
             .putBoolean("${PREF_FULL_REQUESTED}_$userId", answer.fullRequested)
             .apply()
         synchronized(pendingDeletionsLock) {
@@ -195,17 +209,38 @@ object SyncYomiSyncService {
     }
 
     /**
-     * Read on every sync, since the probe result is kept per host and would miss a server that gained the feature.
-     * An answer that cannot be read is not taken for a server without the feature: the last one of this host is used.
+     * A tracker named in the header and missing from an upload is unlinked for every device, so the trackers are only
+     * named once an answer of this very server was restored here, which is when a missing one means it was unlinked here.
      */
-    private suspend fun kindsKeptByServer(
+    private fun holdsTrackingOf(
         userId: Int,
+        host: String,
+        apiKey: String,
+    ): Boolean =
+        syncPreferences.getString("${PREF_ANSWERED_SERVER}_$userId", null) == serverId(host, apiKey) &&
+            !syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)
+
+    private fun serverId(
+        host: String,
+        apiKey: String,
+    ): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest("$host\n$apiKey".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * Read on every sync, since the probe result is kept per host and would miss a server that gained a feature.
+     * An answer that cannot be read is not taken for a server without the features: the last one of this host is used.
+     */
+    private suspend fun featuresOfServer(
+        userId: Int,
+        host: String,
         api: SyncYomiApi,
-    ): Set<String> {
-        val host = userConfig.syncYomiHost.value(userId)
+    ): ServerFeatures {
         val read =
             try {
-                api.keptKinds()
+                api.features()
             } catch (e: IOException) {
                 logger.warn { "SyncYomi capabilities not read: ${e.message}" }
                 null
@@ -214,14 +249,18 @@ object SyncYomiSyncService {
             syncPreferences
                 .edit()
                 .putString("${PREF_KEPT_KINDS_HOST}_$userId", host)
-                .putStringSet("${PREF_KEPT_KINDS}_$userId", read)
+                .putStringSet("${PREF_KEPT_KINDS}_$userId", read.keptKinds)
+                .putBoolean("${PREF_MERGES_TRACKERS}_$userId", read.mergesTrackers)
                 .apply()
             return read
         }
         if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) {
             throw SyncYomiException("Failed to read server capabilities")
         }
-        return syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet()
+        return ServerFeatures(
+            syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet(),
+            syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false),
+        )
     }
 
     internal fun forgetServerFeatures(userId: Int) {

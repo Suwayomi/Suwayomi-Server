@@ -96,7 +96,7 @@ class SyncYomiApiTest {
         }
 
     @Test
-    fun `a merge names the known fields only when it is given them`() =
+    fun `a merge names the known fields and trackers only when it is given them`() =
         runTest {
             val server =
                 FakeSyncServer(
@@ -104,23 +104,31 @@ class SyncYomiApiTest {
                     reply(200, encoded(backup()), answerHeaders()),
                 )
 
-            api(server).merge(MergeRequest(backup(), cursor = 1, full = false, knownFields = "manga=1-5;chapter=1-3"))
+            api(server).merge(
+                MergeRequest(backup(), cursor = 1, full = false, knownFields = "manga=1-5;chapter=1-3", knownTrackers = "1-5,7"),
+            )
             api(server).deltaMerge()
 
             assertEquals(listOf("manga=1-5;chapter=1-3", null), server.requests.map { it.headers[KNOWN_FIELDS_HEADER] })
+            assertEquals(listOf("1-5,7", null), server.requests.map { it.headers[KNOWN_TRACKERS_HEADER] })
         }
 
     @Test
-    fun `the kinds a server keeps fields of are read from its capabilities`() =
+    fun `the features of a server are read from its capabilities`() =
         runTest {
             val server =
                 FakeSyncServer(
-                    reply(200, """{"features":["known-fields"],"knownFields":{"kinds":["manga","chapter"]}}"""),
+                    reply(200, """{"features":["known-fields","known-trackers"],"knownFields":{"kinds":["manga","chapter"]}}"""),
                     reply(404),
                 )
 
-            assertEquals(setOf("manga", "chapter"), api(server).keptKinds())
-            assertEquals(emptySet(), api(server).keptKinds())
+            val read = api(server).features()
+            val absent = api(server).features()
+
+            assertEquals(setOf("manga", "chapter"), read?.keptKinds)
+            assertEquals(true, read?.mergesTrackers)
+            assertEquals(emptySet(), absent?.keptKinds)
+            assertEquals(false, absent?.mergesTrackers)
             assertEquals(
                 listOf("http://sync.example/api/sync/v2/capabilities", "http://sync.example/api/sync/v2/capabilities"),
                 server.requests.map { it.url.toString() },
@@ -141,10 +149,10 @@ class SyncYomiApiTest {
                     reply(200, known + " ".repeat(BODY_LIMIT_BYTES.toInt())),
                 )
 
-            assertNull(api(server).keptKinds())
-            assertNull(api(server).keptKinds())
-            assertNull(api(server).keptKinds())
-            assertNull(api(server).keptKinds())
+            assertNull(api(server).features())
+            assertNull(api(server).features())
+            assertNull(api(server).features())
+            assertNull(api(server).features())
             assertEquals(6, server.requests.size)
         }
 
