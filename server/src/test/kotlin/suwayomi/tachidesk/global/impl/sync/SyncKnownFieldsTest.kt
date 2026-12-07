@@ -3,6 +3,7 @@ package suwayomi.tachidesk.global.impl.sync
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -93,6 +94,22 @@ class SyncKnownFieldsTest {
                 .first()
                 .chapters,
         )
+    }
+
+    @Test
+    fun `tracking is left to the server, which may hold services this server cannot keep`() {
+        val tracked = BackupManga(url = "/m", tracking = listOf(BackupTracking(syncId = 1, mediaId = 2)))
+        val backup = Backup(backupManga = listOf(tracked))
+
+        assertEquals(
+            emptyList(),
+            backup
+                .withServerKeptFields(allKinds, lastPushedAt = 0)
+                .backupManga
+                .single()
+                .tracking,
+        )
+        assertEquals(backup, backup.withServerKeptFields(setOf("chapter"), lastPushedAt = 0))
     }
 
     @Test
