@@ -1,20 +1,29 @@
 package suwayomi.tachidesk.manga.impl.backup.proto.handlers
 
+import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.SyncRestoreMode
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
+import suwayomi.tachidesk.manga.impl.util.lang.EMPTY
+import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.test.ApplicationTest
 import java.util.Date
 import kotlin.test.Test
@@ -84,9 +93,10 @@ class SyncRestoreEchoTest : ApplicationTest() {
     private fun restore(
         manga: BackupManga,
         mode: SyncRestoreMode,
+        categoryMapping: Map<Int, Int> = emptyMap(),
     ) {
         val errors = mutableListOf<Pair<Date, String>>()
-        BackupMangaHandler.restore(userId, manga, emptyMap(), emptyMap(), errors, flags, mode)
+        BackupMangaHandler.restore(userId, manga, categoryMapping, emptyMap(), errors, flags, mode)
         assertEquals(emptyList(), errors)
     }
 
@@ -111,6 +121,69 @@ class SyncRestoreEchoTest : ApplicationTest() {
         restore(serverManga("held"), SyncRestoreMode.CONVERGE)
 
         assertEquals(6, held("held").version)
+        assertEquals(3, held("held").chapters.single().version)
+    }
+
+    @Test
+    fun `a manga with categories and tracking first received in a converging sync is not uploaded again`() {
+        val joinedAt = Clock.System.now().epochSeconds - 1
+        val categoryId = Category.createCategory(userId, "sync restore echo")
+        val tracked =
+            serverManga("tracked").copy(
+                categories = listOf(0),
+                tracking = listOf(BackupTracking(syncId = 1, libraryId = 11, mediaId = 111, title = "tracked")),
+            )
+
+        restore(tracked, SyncRestoreMode.CONVERGE, mapOf(0 to categoryId))
+
+        assertEquals(1, held("tracked").categories.size)
+        assertEquals(1, held("tracked").tracking.size)
+        assertEquals(5, held("tracked").version)
+        assertEquals(emptyList(), BackupMangaHandler.backup(userId, flags, since = joinedAt))
+    }
+
+    @Test
+    fun `a manga removed from the library here takes the server's version in a converging sync`() {
+        restore(serverManga("removed", version = 3), SyncRestoreMode.NONE)
+        transaction {
+            val mangaId = MangaTable.selectAll().where { MangaTable.url eq "/sync-restore-echo/removed" }.single()[MangaTable.id]
+            MangaUserTable.update({ MangaUserTable.manga eq mangaId }) {
+                it[inLibrary] = false
+                it[isSyncing] = true
+            }
+        }
+
+        restore(serverManga("removed"), SyncRestoreMode.CONVERGE)
+
+        assertEquals(5, held("removed").version)
+        assertEquals(serverModifiedAt, held("removed").lastModifiedAt)
+    }
+
+    @Test
+    fun `a manga and chapter no user holds take the server's versions in a converging sync`() {
+        val joinedAt = Clock.System.now().epochSeconds - 1
+        transaction {
+            val mangaId =
+                MangaTable.insertAndGetId {
+                    it[title] = "browsed"
+                    it[url] = "/sync-restore-echo/browsed"
+                    it[sourceReference] = 0
+                }
+            ChapterTable.insert {
+                it[url] = "/c/1"
+                it[name] = "1"
+                it[sourceOrder] = 1
+                it[manga] = mangaId
+                it[memo] = JsonObject.EMPTY
+            }
+        }
+
+        restore(serverManga("browsed"), SyncRestoreMode.CONVERGE)
+
+        assertEquals(5, held("browsed").version)
+        assertEquals(2, held("browsed").chapters.single().version)
+        assertEquals(serverModifiedAt, held("browsed").chapters.single().lastModifiedAt)
+        assertEquals(emptyList(), BackupMangaHandler.backup(userId, flags, since = joinedAt))
     }
 
     @Test
@@ -127,6 +200,21 @@ class SyncRestoreEchoTest : ApplicationTest() {
 
         assertEquals(true, held("initialized").initialized)
         assertEquals(false, held("described").initialized)
+    }
+
+    @Test
+    fun `a manga row no user holds adopts the server's copy in an ordinary sync`() {
+        transaction {
+            MangaTable.insert {
+                it[title] = "unheld"
+                it[url] = "/sync-restore-echo/unheld"
+                it[sourceReference] = 0
+            }
+        }
+
+        restore(serverManga("unheld"), SyncRestoreMode.ADOPT)
+
+        assertEquals(5, held("unheld").version)
     }
 
     @Test

@@ -263,8 +263,9 @@ object BackupMangaHandler {
         val restoreMode = if (dbManga != null) RestoreMode.EXISTING else RestoreMode.NEW
         // a newer local copy wins the next upload; categories and tracking are part of the manga's version
         val keepLocalManga =
-            syncMode == SyncRestoreMode.ADOPT && dbManga != null && manga.version < dbManga[MangaUserTable.version]
-        val winsNextUpload = syncMode == SyncRestoreMode.CONVERGE && dbManga?.getOrNull(MangaUserTable.version) != null
+            syncMode == SyncRestoreMode.ADOPT && manga.version < (dbManga?.getOrNull(MangaUserTable.version) ?: 0)
+        val heldInLibrary = dbManga?.getOrNull(MangaUserTable.inLibrary) == true
+        val winsNextUpload = syncMode == SyncRestoreMode.CONVERGE && heldInLibrary
         val coverChanged =
             dbManga == null ||
                 (!keepLocalManga && manga.thumbnailUrl != null && manga.thumbnailUrl != dbManga[MangaTable.thumbnail_url])
@@ -329,7 +330,7 @@ object BackupMangaHandler {
                             if (syncMode == SyncRestoreMode.ADOPT) {
                                 manga.favorite
                             } else {
-                                dbManga?.get(MangaUserTable.inLibrary) == true || manga.favorite
+                                heldInLibrary || manga.favorite
                             }
                         it[inLibraryAt] = manga.dateAdded.milliseconds.inWholeSeconds
 
@@ -344,7 +345,7 @@ object BackupMangaHandler {
 
                         if (winsNextUpload) {
                             it[lastModifiedAt] = Clock.System.now().epochSeconds
-                            it[version] = max(manga.version, dbManga?.get(MangaUserTable.version) ?: 0) + 1
+                            it[version] = max(manga.version, dbManga?.getOrNull(MangaUserTable.version) ?: 0) + 1
                         } else {
                             it[lastModifiedAt] = manga.lastModifiedAt
                             it[version] = manga.version
@@ -522,7 +523,8 @@ object BackupMangaHandler {
                             .coerceAtLeast(userData?.get(ChapterUserTable.lastReadAt) ?: 0)
                 }
 
-                when (syncMode) {
+                val hasNothingToMerge = userData == null && syncMode == SyncRestoreMode.CONVERGE
+                when (if (hasNothingToMerge) SyncRestoreMode.ADOPT else syncMode) {
                     SyncRestoreMode.ADOPT -> {
                         this[ChapterUserTable.lastModifiedAt] = backupChapter.lastModifiedAt
                         this[ChapterUserTable.version] = backupChapter.version
