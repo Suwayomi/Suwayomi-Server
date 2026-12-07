@@ -5,6 +5,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
+import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -60,18 +61,18 @@ class SyncKnownFieldsTest {
     fun `the kinds are read from the capabilities of a server with the feature`() {
         val capabilities = """{"version":2,"features":["parts","known-fields"],"knownFields":{"kinds":["manga","chapter"]},"more":1}"""
 
-        assertEquals(setOf("manga", "chapter"), knownFieldKinds(capabilities))
-        assertEquals(emptySet(), knownFieldKinds("""{"features":["parts"],"knownFields":{"kinds":["manga"]}}"""))
-        assertEquals(emptySet(), knownFieldKinds("""{"features":["known-fields"]}"""))
-        assertEquals(emptySet(), knownFieldKinds("{}"))
+        assertEquals(setOf("manga", "chapter"), serverFeatures(capabilities)?.keptKinds)
+        assertEquals(emptySet(), serverFeatures("""{"features":["parts"],"knownFields":{"kinds":["manga"]}}""")?.keptKinds)
+        assertEquals(emptySet(), serverFeatures("""{"features":["known-fields"]}""")?.keptKinds)
+        assertEquals(emptySet(), serverFeatures("{}")?.keptKinds)
     }
 
     @Test
     fun `capabilities that cannot be read are not taken for a server without the feature`() {
-        assertNull(knownFieldKinds("not json"))
-        assertNull(knownFieldKinds("[]"))
-        assertNull(knownFieldKinds("""{"features":"known-fields"}"""))
-        assertNull(knownFieldKinds(""))
+        assertNull(serverFeatures("not json")?.keptKinds)
+        assertNull(serverFeatures("[]")?.keptKinds)
+        assertNull(serverFeatures("""{"features":"known-fields"}""")?.keptKinds)
+        assertNull(serverFeatures("")?.keptKinds)
     }
 
     @Test
@@ -102,6 +103,32 @@ class SyncKnownFieldsTest {
         val backup = Backup(backupManga = listOf(BackupManga(url = "/m", dateAdded = 1_650_000_000_000, chapters = listOf(chapter))))
 
         assertEquals(backup, backup.withServerKeptFields(allKinds))
+    }
+
+    @Test
+    fun `the trackers header lists every tracker this server can store`() {
+        assertEquals("1-5,7,11", knownTrackersHeader())
+        assertEquals("2,4-5", knownTrackersHeader(listOf(5, 2, 4)))
+        assertEquals(TrackerManager.services.map { it.id }.sorted(), listOf(1, 2, 3, 4, 5, 7, 11))
+    }
+
+    @Test
+    fun `a server that merges tracking per tracker is read from its capabilities`() {
+        val both = serverFeatures("""{"features":["known-fields","known-trackers"],"knownFields":{"kinds":["manga"]}}""")
+        val fieldsOnly = serverFeatures("""{"features":["known-fields"],"knownFields":{"kinds":["manga"]}}""")
+
+        assertEquals(setOf("manga") to true, both?.let { it.keptKinds to it.mergesTrackers })
+        assertEquals(setOf("manga") to false, fieldsOnly?.let { it.keptKinds to it.mergesTrackers })
+        assertEquals(emptySet<String>() to false, serverFeatures("{}")?.let { it.keptKinds to it.mergesTrackers })
+        assertNull(serverFeatures("not json"))
+    }
+
+    @Test
+    fun `tracking goes up whole to a server that merges it per tracker`() {
+        val tracked = BackupManga(url = "/m", tracking = listOf(BackupTracking(syncId = 1, mediaId = 2)))
+        val backup = Backup(backupManga = listOf(tracked))
+
+        assertEquals(backup, backup.withServerKeptFields(allKinds, sendsTracking = true))
     }
 
     @Serializable

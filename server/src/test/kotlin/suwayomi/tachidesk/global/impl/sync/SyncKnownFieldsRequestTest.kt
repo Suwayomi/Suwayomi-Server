@@ -36,6 +36,7 @@ import kotlin.time.Clock
 class SyncKnownFieldsRequestTest : ApplicationTest() {
     private class Merge(
         val knownFields: String?,
+        val knownTrackers: String?,
         val upload: Backup,
     )
 
@@ -69,7 +70,12 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
                                     Backup.serializer(),
                                     GZIPInputStream(exchange.requestBody).readBytes(),
                                 )
-                            merges += Merge(exchange.requestHeaders.getFirst(KNOWN_FIELDS_HEADER), upload)
+                            merges +=
+                                Merge(
+                                    exchange.requestHeaders.getFirst(KNOWN_FIELDS_HEADER),
+                                    exchange.requestHeaders.getFirst(KNOWN_TRACKERS_HEADER),
+                                    upload,
+                                )
                             exchange.responseHeaders.add("X-Sync-Cursor", "1")
                             200 to ProtoBuf.encodeToByteArray(Backup.serializer(), Backup())
                         }
@@ -217,6 +223,71 @@ class SyncKnownFieldsRequestTest : ApplicationTest() {
 
         assertEquals(false, preferences.contains("known_field_kinds_host_$userId"))
         assertEquals(false, preferences.contains("known_field_kinds_$userId"))
+    }
+
+    private fun serverMergesTrackers() {
+        capabilities = """{"features":["known-fields","known-trackers"],"knownFields":{"kinds":["manga","chapter","history"]}}"""
+    }
+
+    @Test
+    fun `a server that merges tracking per tracker gets the trackers header and the whole tracking once it has answered before`() {
+        serverMergesTrackers()
+
+        val first = merge()
+        val second = merge()
+
+        assertNull(first.knownTrackers)
+        assertEquals(
+            emptyList(),
+            first.upload.backupManga
+                .single()
+                .tracking,
+        )
+        assertEquals("1-5,7,11", second.knownTrackers)
+        assertEquals(
+            synced.tracking,
+            second.upload.backupManga
+                .single()
+                .tracking,
+        )
+    }
+
+    @Test
+    fun `no tracker is named while tracking is not synced, so none can be unlinked`() {
+        serverMergesTrackers()
+        merge()
+        userSettings.set(userId, userConfig.syncDataTracking, false)
+
+        assertNull(merge().knownTrackers)
+    }
+
+    @Test
+    fun `no tracker is named while a full sync is still owed or after the key changed`() {
+        serverMergesTrackers()
+        merge()
+        preferences.edit().putBoolean("full_sync_requested_$userId", true).apply()
+
+        assertNull(merge().knownTrackers)
+
+        preferences.edit().putBoolean("full_sync_requested_$userId", false).apply()
+        assertEquals("1-5,7,11", merge().knownTrackers)
+        userSettings.set(userId, userConfig.syncYomiApiKey, "another key")
+        assertNull(merge().knownTrackers)
+    }
+
+    @Test
+    fun `a server that keeps fields but does not merge trackers gets no tracking`() {
+        merge()
+
+        val second = merge()
+
+        assertNull(second.knownTrackers)
+        assertEquals(
+            emptyList(),
+            second.upload.backupManga
+                .single()
+                .tracking,
+        )
     }
 
     private fun knowsServerMerges() {

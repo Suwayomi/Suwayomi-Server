@@ -9,10 +9,13 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 
 internal const val KNOWN_FIELDS_HEADER = "X-Sync-Known-Fields"
+internal const val KNOWN_TRACKERS_HEADER = "X-Sync-Known-Trackers"
 
 private const val KNOWN_FIELDS_FEATURE = "known-fields"
+private const val KNOWN_TRACKERS_FEATURE = "known-trackers"
 private const val MANGA_CATEGORIES_FIELD = 17
 
 /**
@@ -48,16 +51,27 @@ private class KnownFields(
     val kinds: List<String> = emptyList(),
 )
 
-/** Null when the answer cannot be read, which is not the same as a server without the feature. */
-internal fun knownFieldKinds(capabilities: String): Set<String>? {
+internal class ServerFeatures(
+    val keptKinds: Set<String>,
+    val mergesTrackers: Boolean,
+)
+
+/** Null when the answer cannot be read, which is not the same as a server without the features. */
+internal fun serverFeatures(capabilities: String): ServerFeatures? {
     val parsed =
         try {
             capabilitiesJson.decodeFromString(Capabilities.serializer(), capabilities)
         } catch (_: IllegalArgumentException) {
             return null
         }
-    return if (KNOWN_FIELDS_FEATURE in parsed.features) parsed.knownFields.kinds.toSet() else emptySet()
+    return ServerFeatures(
+        keptKinds = if (KNOWN_FIELDS_FEATURE in parsed.features) parsed.knownFields.kinds.toSet() else emptySet(),
+        mergesTrackers = KNOWN_TRACKERS_FEATURE in parsed.features,
+    )
 }
+
+/** A tracker is listed whether or not the user is signed in to it, since its entries are stored either way. */
+internal fun knownTrackersHeader(trackerIds: List<Int> = TrackerManager.services.map { it.id }): String = trackerIds.toSet().toRanges()
 
 internal fun knownFieldsHeader(
     kinds: Set<String>,
@@ -73,9 +87,11 @@ internal fun knownFieldsHeader(
         }.joinToString(";")
         .ifEmpty { null }
 
-/** The server replaces tracking whole, so sending the part this server holds would drop the rest. */
-internal fun Backup.withServerKeptFields(kinds: Set<String>): Backup =
-    if ("manga" in kinds) copy(backupManga = backupManga.map { it.copy(tracking = emptyList()) }) else this
+/** A server that does not merge tracking per tracker replaces it whole, so sending the part this server holds would drop the rest. */
+internal fun Backup.withServerKeptFields(
+    kinds: Set<String>,
+    sendsTracking: Boolean = false,
+): Backup = if ("manga" in kinds && !sendsTracking) copy(backupManga = backupManga.map { it.copy(tracking = emptyList()) }) else this
 
 @OptIn(ExperimentalSerializationApi::class)
 internal fun protoNumbersOf(descriptor: SerialDescriptor): Set<Int>? {
