@@ -61,7 +61,7 @@ You can use Mihon (Tachiyomi) to access your Suwayomi-Server. For more info look
 - Automated backup creations
 - Tracking via [MyAnimeList](https://myanimelist.net/), [AniList](https://anilist.co/), [MangaUpdates](https://www.mangaupdates.com/), etc.
 - [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) support to bypass Cloudflare protection
-- Automated WebUI updates (supports the default WebUI and VUI)
+- Automated WebUI updates (supports the default WebUI, VUI and Tsumiru)
 - OPDS and OPDS-PSE support (endpoint: `/api/opds/v1.2`)
 
 # Suwayomi Client Projects
@@ -75,6 +75,7 @@ These clients are built-in options, and the server can keep them automatically u
 
 - [Suwayomi-WebUI](https://github.com/Suwayomi/Suwayomi-WebUI): Web app, PWA
 - [Suwayomi-VUI](https://github.com/Suwayomi/Suwayomi-VUI): Web app, PWA
+- [Suwayomi-Tsumiru](https://github.com/Suwayomi/Suwayomi-Tsumiru): Web app, PWA; Android, iOS and desktop apps (Windows, Linux, macOS)
 
 ##### Other clients (potentially inactive or abandoned)
 - [Suwayomi-Bunko](https://github.com/Suwayomi/Suwayomi-Bunko): Android app; native Jetpack Compose GraphQL client with offline chapter downloads; requires access to a running server
@@ -82,7 +83,6 @@ These clients are built-in options, and the server can keep them automatically u
 - [Tachidesk-VaadinUI](https://github.com/Suwayomi/Tachidesk-VaadinUI): Desktop app (windows, linux, mac); UI in the browser, manages its own suwayomi server instance
 - [Moku](https://github.com/Youwes09/Moku): Desktop app (windows, linux, mac), can manage its own suwayomi server instance
 - [Tachidesk-JUI](https://github.com/Suwayomi/Tachidesk-JUI): Desktop app (windows, linux, mac); can manage its own suwayomi server instance
-- [Suwayomi-Tsumiru](https://github.com/Suwayomi/Suwayomi-Tsumiru): Android app; iOS app; Desktop app (windows, linux, mac); Web app; successor to Tachidesk-Sorayomi with offline reading of downloaded chapters; requires access to a running server
 - [Tachidesk-Sorayomi](https://github.com/Suwayomi/Tachidesk-Sorayomi): Web app; Desktop app (windows, linux, mac); Android app; requires access to a running server
 - [Tachidesk-qtui](https://github.com/Suwayomi/Tachidesk-qtui): Android app; iOS app Desktop app (linux); requires access to a running server
 - [Suwayomi Client for KOReader](https://github.com/LK4D4/suwayomi.koplugin): KOReader plugin; works anywhere KOReader can run (Android, Kindle, Kobo, etc.); requires access to a running server
