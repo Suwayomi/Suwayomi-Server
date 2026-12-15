@@ -48,8 +48,7 @@ class CloudflareInterceptor(
 
         val originalResponse = chain.proceed(originalRequest)
 
-        // Check if Cloudflare anti-bot is on
-        if (!(originalResponse.code in ERROR_CODES && originalResponse.header("Server") in SERVER_CHECK)) {
+        if (!isCloudflareChallenge(originalResponse)) {
             return originalResponse
         }
 
@@ -201,6 +200,17 @@ class CloudflareInterceptor(
         private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
         val COOKIE_NAMES = listOf("cf_clearance")
         private val CHROME_IMAGE_TEMPLATE_REGEX = Regex("""<title>(.*?) \(\d+×\d+\)</title>""")
+
+        /**
+         * A 403/503 from Cloudflare, unless it is the site's own JSON error,
+         * which the source handles (Comix: 403 missing_token, then a key).
+         */
+        internal fun isCloudflareChallenge(response: Response): Boolean {
+            if (response.code !in ERROR_CODES || response.header("Server") !in SERVER_CHECK) return false
+            if (response.header("cf-mitigated") == "challenge") return true
+            val subtype = response.body.contentType()?.subtype ?: return true
+            return subtype != "json" && !subtype.endsWith("+json")
+        }
     }
 }
 
