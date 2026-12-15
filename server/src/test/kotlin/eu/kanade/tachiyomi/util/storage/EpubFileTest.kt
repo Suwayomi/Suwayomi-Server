@@ -66,12 +66,42 @@ class EpubFileTest {
         }
     }
 
+    @Test
+    fun readsEveryPageWhenPackageTagsAreSelfClosing() {
+        val packageXml =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                <manifest>
+                    <item id="red" href="images/red.jpg" media-type="image/jpeg"/>
+                    <item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="b" href="text/b.xhtml" media-type="application/xhtml+xml"/>
+                </manifest>
+                <spine><itemref idref="a"/><itemref idref="b"/></spine>
+            </package>
+            """.trimIndent()
+        val file =
+            createEpub(
+                packageXml = packageXml,
+                pages = mapOf("text/a.xhtml" to listOf("../images/red.jpg"), "text/b.xhtml" to listOf("../images/blue.jpg")),
+                imagePaths = listOf("OPS/images/red.jpg", "OPS/images/blue.jpg"),
+            )
+
+        EpubFile(file).use { epub ->
+            val document = epub.getPackageDocument(epub.getPackageHref())
+            assertEquals(listOf("text/a.xhtml", "text/b.xhtml"), epub.getPagesFromDocument(document))
+            assertEquals(listOf("OPS/images/red.jpg", "OPS/images/blue.jpg"), epub.getImagesFromPages())
+        }
+    }
+
     private fun createEpub(
         packagePath: String = "OPS/book.opf",
         imageHrefs: List<String> = listOf("../images/page.jpg"),
         imagePaths: List<String> = listOf("OPS/images/page.jpg"),
         separator: String = "/",
         includeContainer: Boolean = true,
+        packageXml: String? = null,
+        pages: Map<String, List<String>>? = null,
     ): File {
         val file = tempDir.resolve("book.epub").toFile()
         val packageDirectory = packagePath.substringBeforeLast('/')
@@ -84,7 +114,7 @@ class EpubFileTest {
                 </container>
                 """.trimIndent().toByteArray()
         }
-        entries[packagePath] =
+        val defaultPackageXml =
             """
             <package>
                 <manifest>
@@ -92,12 +122,16 @@ class EpubFileTest {
                 </manifest>
                 <spine><itemref idref="page" /></spine>
             </package>
-            """.trimIndent().toByteArray()
-        entries["$packageDirectory/text/chapter.xhtml"] =
-            imageHrefs
-                .joinToString("", prefix = "<html><body>", postfix = "</body></html>") {
-                    """<img src="${it.replace("/", separator)}" />"""
-                }.toByteArray()
+            """.trimIndent()
+        entries[packagePath] = (packageXml ?: defaultPackageXml).toByteArray()
+        val pageImages = pages ?: mapOf("text/chapter.xhtml" to imageHrefs)
+        pageImages.forEach { (page, hrefs) ->
+            entries["$packageDirectory/$page"] =
+                hrefs
+                    .joinToString("", prefix = "<html><body>", postfix = "</body></html>") {
+                        """<img src="${it.replace("/", separator)}" />"""
+                    }.toByteArray()
+        }
         imagePaths.forEach { entries[it] = IMAGE_BYTES }
 
         ZipArchiveOutputStream(file).use { zip ->
