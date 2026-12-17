@@ -72,8 +72,6 @@ class EpubFile(
      */
     fun getPackageDocument(ref: String): Document {
         val entry = zip.getEntry(ref)
-        // The package document is XML. The HTML parser nests self-closing <item/> and <itemref/> tags,
-        // which hides them from the "manifest > item" and "spine > itemref" selectors.
         return zip.getInputStream(entry).use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
     }
 
