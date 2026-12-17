@@ -33,7 +33,7 @@ class InfoQuery {
     }
 
     data class AboutServerPayload(
-        @GraphQLDescription("Random id generated on first use, stable for as long as the server's data exists")
+        @GraphQLDescription("Unique identifier for this server instance")
         val instanceId: String,
         val name: String,
         val version: String,
