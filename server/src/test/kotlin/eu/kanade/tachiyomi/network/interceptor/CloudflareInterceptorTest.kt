@@ -48,7 +48,7 @@ class CloudflareInterceptorTest {
         )
         assertTrue(
             CloudflareInterceptor.isCloudflareChallenge(
-                response(403, "cloudflare", "Challenge", "text/html", "<html></html>"),
+                response(429, "cloudflare", "challenge", "text/html", "<html></html>"),
             ),
         )
     }
@@ -58,7 +58,7 @@ class CloudflareInterceptorTest {
         assertFalse(CloudflareInterceptor.isCloudflareChallenge(response(403, "cloudflare", cfMitigated = null)))
         assertFalse(CloudflareInterceptor.isCloudflareChallenge(response(503, "cloudflare", cfMitigated = null)))
         assertFalse(CloudflareInterceptor.isCloudflareChallenge(response(403, "nginx", cfMitigated = "challenge")))
-        assertFalse(CloudflareInterceptor.isCloudflareChallenge(response(200, "cloudflare", cfMitigated = "challenge")))
+        assertFalse(CloudflareInterceptor.isCloudflareChallenge(response(403, "cloudflare", cfMitigated = "block")))
     }
 
     @Test
