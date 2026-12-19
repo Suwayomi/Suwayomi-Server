@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import okhttp3.Cache
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
@@ -127,4 +128,38 @@ class NetworkHelper(
     @Deprecated("The regular client handles Cloudflare by default")
     @Suppress("UNUSED")
     val cloudflareClient by lazy { client }
+
+    val imageDispatcher: Dispatcher by lazy { Dispatcher() }
+    val thumbnailDispatcher: Dispatcher by lazy { Dispatcher() }
+
+    private val defaultImageClient: OkHttpClient by lazy { buildImageClient(client) }
+    private val defaultThumbnailClient: OkHttpClient by lazy { buildThumbnailClient(client) }
+
+    fun imageClient(base: OkHttpClient = client): OkHttpClient = if (base === client) defaultImageClient else buildImageClient(base)
+
+    fun thumbnailClient(base: OkHttpClient = client): OkHttpClient =
+        if (base === client) defaultThumbnailClient else buildThumbnailClient(base)
+
+    private fun buildImageClient(base: OkHttpClient): OkHttpClient =
+        base
+            .newBuilder()
+            .dispatcher(imageDispatcher)
+            .build()
+
+    private fun buildThumbnailClient(base: OkHttpClient): OkHttpClient =
+        base
+            .newBuilder()
+            .dispatcher(thumbnailDispatcher)
+            .connectTimeout(capTimeoutMillis(base.connectTimeoutMillis, THUMBNAIL_CONNECT_TIMEOUT_MILLIS), TimeUnit.MILLISECONDS)
+            .readTimeout(capTimeoutMillis(base.readTimeoutMillis, THUMBNAIL_CALL_TIMEOUT_MILLIS), TimeUnit.MILLISECONDS)
+            .callTimeout(capTimeoutMillis(base.callTimeoutMillis, THUMBNAIL_CALL_TIMEOUT_MILLIS), TimeUnit.MILLISECONDS)
+            .build()
 }
+
+private fun capTimeoutMillis(
+    currentMillis: Int,
+    maxMillis: Int,
+): Long = if (currentMillis in 1..<maxMillis) currentMillis.toLong() else maxMillis.toLong()
+
+private const val THUMBNAIL_CONNECT_TIMEOUT_MILLIS = 10_000
+private const val THUMBNAIL_CALL_TIMEOUT_MILLIS = 15_000
