@@ -4,6 +4,7 @@ package suwayomi.tachidesk.graphql.mutations
 
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.directives.RequirePermissions
+import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.user.UserPermission
@@ -30,6 +31,10 @@ class ImageMutation {
     @RequirePermissions(UserPermission.MANAGE_CACHE)
     fun clearCachedImages(input: ClearCachedImagesInput): ClearCachedImagesPayload {
         val (clientMutationId, downloadedThumbnails, cachedThumbnails, cachedPages) = input
+
+        if (downloadedThumbnails == true || cachedThumbnails == true) {
+            Manga.clearThumbnailFailures()
+        }
 
         val downloadedThumbnailsResult =
             if (downloadedThumbnails == true) {

@@ -7,6 +7,10 @@ package suwayomi.tachidesk.manga.impl.util.storage
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -16,6 +20,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -261,5 +266,76 @@ class ImageResponseTest {
         assertTrue(File(savedPath).readBytes().contentEquals(newImage))
         assertFalse(File(tempDir, "1.tmp").exists())
         assertEquals(listOf("1.jpg"), filesInDir())
+    }
+
+    @Test
+    fun deduplicatesConcurrentFetchesForSameUncachedFile() =
+        runBlocking {
+            val fetchCount = AtomicInteger(0)
+            val gate = CompletableDeferred<Unit>()
+            val entered = CompletableDeferred<Unit>()
+
+            val jobs =
+                (1..8).map {
+                    async(Dispatchers.IO) {
+                        ImageResponse
+                            .getImageResponse(saveDir, fileName) {
+                                fetchCount.incrementAndGet()
+                                entered.complete(Unit)
+                                gate.await()
+                                response()
+                            }.first
+                            .use { it.readBytes() }
+                    }
+                }
+
+            entered.await()
+            gate.complete(Unit)
+            val results = jobs.awaitAll()
+
+            assertEquals(1, fetchCount.get())
+            results.forEach { bytes ->
+                assertTrue(bytes.contentEquals(newImage))
+            }
+            assertEquals(listOf("1.jpg"), filesInDir())
+        }
+
+    @Test
+    fun concurrentSaveImageCallsDoNotCollideOrExposeStagingFiles() =
+        runBlocking {
+            val jobs =
+                (1..8).map {
+                    async(Dispatchers.IO) {
+                        val observed = ImageResponse.findFileNameStartingWith(saveDir, fileName)
+                        if (observed != null) {
+                            assertFalse(observed.endsWith(".tmp"))
+                        }
+                        ImageResponse.saveImage("$saveDir/$fileName", newImage.inputStream(), "image/jpeg")
+                    }
+                }
+
+            jobs.awaitAll().forEach { (savedPath, mime) ->
+                assertEquals("$saveDir/$fileName.jpg", savedPath)
+                assertEquals("image/jpeg", mime)
+            }
+            assertEquals(listOf("1.jpg"), filesInDir())
+            assertTrue(File(tempDir, "1.jpg").readBytes().contentEquals(newImage))
+        }
+
+    @Test
+    fun saveImageNormalizesParameterizedMimeHeadersAndClearCachedImageRemovesAllMatches() {
+        val (savedPath, mime) =
+            ImageResponse.saveImage(
+                "$saveDir/$fileName",
+                newImage.inputStream(),
+                "IMAGE/WEBP; charset=UTF-8",
+            )
+
+        assertEquals("$saveDir/$fileName.webp", savedPath)
+        assertEquals("image/webp", mime)
+
+        File(tempDir, "$fileName.tmp").writeBytes("leftover".toByteArray())
+        ImageResponse.clearCachedImage(saveDir, fileName)
+        assertTrue(filesInDir().isEmpty())
     }
 }
