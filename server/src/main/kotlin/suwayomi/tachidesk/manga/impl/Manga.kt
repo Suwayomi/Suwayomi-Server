@@ -409,7 +409,8 @@ object Manga {
             } ?: throw NullPointerException("No thumbnail found")
 
         return try {
-            source.client
+            network
+                .thumbnailClient(source.client)
                 .newCall(
                     GET(thumbnailUrl, source.headers, cache = CacheControl.FORCE_NETWORK),
                 ).awaitSuccess()
@@ -451,7 +452,8 @@ object Manga {
                 val thumbnailUrl =
                     mangaEntry[MangaTable.thumbnail_url]
                         ?: throw NullPointerException("No thumbnail found")
-                network.client
+                network
+                    .thumbnailClient()
                     .newCall(
                         GET(thumbnailUrl, cache = CacheControl.FORCE_NETWORK),
                     ).await()
