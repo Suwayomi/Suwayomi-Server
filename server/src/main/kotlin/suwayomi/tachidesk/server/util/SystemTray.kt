@@ -7,6 +7,7 @@ package suwayomi.tachidesk.server.util
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import dorkbox.os.OS
 import dorkbox.systemTray.MenuItem
 import dorkbox.systemTray.SystemTray
 import dorkbox.util.CacheUtil
@@ -21,7 +22,16 @@ object SystemTray {
     private val logger = KotlinLogging.logger { }
     private var instance: SystemTray? = null
 
+    internal fun configureTrayType() {
+        if (SystemTray.FORCE_TRAY_TYPE == SystemTray.TrayType.AutoDetect && Platform.current.os.isLinux && OS.DesktopEnv.isKDE) {
+            // SystemTray 4.4 calls OS.DesktopEnv.getPlasmaVersion() during AutoDetect, but DorkBox OS 1.9+
+            // removed that method in favor of getPlasmaVersionFull(). Force the type Plasma expects instead.
+            SystemTray.FORCE_TRAY_TYPE = SystemTray.TrayType.AppIndicator
+        }
+    }
+
     fun create() {
+        configureTrayType()
         instance =
             try {
                 // ref: https://github.com/dorkbox/SystemTray/blob/master/test/dorkbox/TestTray.java
