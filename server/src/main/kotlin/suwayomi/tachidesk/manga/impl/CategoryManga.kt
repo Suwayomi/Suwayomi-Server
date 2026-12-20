@@ -32,7 +32,7 @@ import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.database.dbTransaction
@@ -141,7 +141,7 @@ object CategoryManga {
 
         val chapterCount = ChapterTable.id.count().alias("chapter_count")
         val lastReadAt = ChapterUserTable.lastReadAt.max().alias("last_read_at")
-        val mangaWithUser = MangaTable.getWithUserData(userId)
+        val mangaWithUser = MangaTable.getLibraryWithUserData(userId)
         val selectedColumns = mangaWithUser.columns + unreadCount + downloadedCount + chapterCount + lastReadAt
 
         val transform: (ResultRow) -> MangaDataClass = {
@@ -160,34 +160,29 @@ object CategoryManga {
             // Fetch data from the MangaTable and join with the CategoryMangaTable, if a category is specified
             val query =
                 if (categoryId == Category.getDefaultCategoryId(userId)) {
+                    // Rule out categorised series before joining their chapters.
                     mangaWithUser
                         .leftJoin(
-                            ChapterTable.getWithUserData(userId),
-                            { MangaTable.id },
-                            { ChapterTable.manga },
-                        ).leftJoin(
                             CategoryMangaTable,
                             onColumn = { MangaTable.id },
                             otherColumn = { CategoryMangaTable.manga },
                             additionalConstraint = { CategoryMangaTable.user eq userId },
+                        ).leftJoin(
+                            ChapterTable.getWithUserData(userId),
+                            { MangaTable.id },
+                            { ChapterTable.manga },
                         ).select(columns = selectedColumns)
-                        .where {
-                            (MangaUserTable.inLibrary eq true) and
-                                CategoryMangaTable.category.isNull()
-                        }
+                        .where { CategoryMangaTable.category.isNull() }
                 } else {
-                    mangaWithUser
+                    // The category's rows are the most selective start.
+                    CategoryMangaTable
+                        .innerJoin(mangaWithUser)
                         .leftJoin(
-                            CategoryMangaTable,
-                            onColumn = { MangaTable.id },
-                            otherColumn = { CategoryMangaTable.manga },
-                            additionalConstraint = { CategoryMangaTable.user eq userId },
-                        ).leftJoin(
                             ChapterTable.getWithUserData(userId),
                             { MangaTable.id },
                             { ChapterTable.manga },
                         ).select(columns = selectedColumns)
-                        .where { (MangaUserTable.inLibrary eq true) and (CategoryMangaTable.category eq categoryId) }
+                        .where { (CategoryMangaTable.user eq userId) and (CategoryMangaTable.category eq categoryId) }
                 }
 
             // Join with the ChapterTable to fetch the last read chapter for each manga

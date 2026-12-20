@@ -17,7 +17,6 @@ import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.leftJoin
-import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -29,7 +28,7 @@ import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.JavalinSetup
 import suwayomi.tachidesk.server.JavalinSetup.future
@@ -70,15 +69,14 @@ class MangaForCategoryDataLoader : KotlinDataLoader<Int, MangaNodeList> {
                     val itemsByRef =
                         if (ids.contains(defaultCategoryId)) {
                             MangaTable
-                                .getWithUserData(userId)
+                                .getLibraryWithUserData(userId)
                                 .leftJoin(
                                     CategoryMangaTable,
                                     onColumn = { MangaTable.id },
                                     otherColumn = { CategoryMangaTable.manga },
                                     additionalConstraint = { CategoryMangaTable.user eq userId },
                                 ).selectAll()
-                                .where { MangaUserTable.inLibrary eq true }
-                                .andWhere { CategoryMangaTable.manga.isNull() }
+                                .where { CategoryMangaTable.manga.isNull() }
                                 .map { MangaType(it) }
                                 .let {
                                     mapOf(defaultCategoryId to it)
@@ -114,15 +112,14 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
                     val countByRef =
                         if (ids.contains(defaultCategoryId)) {
                             MangaTable
-                                .getWithUserData(userId)
+                                .getLibraryWithUserData(userId)
                                 .leftJoin(
                                     CategoryMangaTable,
                                     onColumn = { MangaTable.id },
                                     otherColumn = { CategoryMangaTable.manga },
                                     additionalConstraint = { CategoryMangaTable.user eq userId },
                                 ).select(count)
-                                .where { MangaUserTable.inLibrary eq true }
-                                .andWhere { CategoryMangaTable.manga.isNull() }
+                                .where { CategoryMangaTable.manga.isNull() }
                                 .let { mapOf(defaultCategoryId to it.single()[count].toInt()) }
                         } else {
                             emptyMap()

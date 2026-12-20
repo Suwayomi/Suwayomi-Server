@@ -29,8 +29,7 @@ import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryMetaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 
 object Category {
@@ -200,15 +199,14 @@ object Category {
     private fun needsDefaultCategory(userId: Int) =
         transaction {
             MangaTable
-                .getWithUserData(userId)
+                .getLibraryWithUserData(userId)
                 .leftJoin(
                     CategoryMangaTable,
                     onColumn = { MangaTable.id },
                     otherColumn = { CategoryMangaTable.manga },
                     additionalConstraint = { CategoryMangaTable.user eq userId },
                 ).selectAll()
-                .where { MangaUserTable.inLibrary eq true }
-                .andWhere { CategoryMangaTable.manga.isNull() }
+                .where { CategoryMangaTable.manga.isNull() }
                 .empty()
                 .not()
         }
@@ -271,21 +269,19 @@ object Category {
         transaction {
             if (categoryId == getDefaultCategoryId(userId)) {
                 MangaTable
-                    .getWithUserData(userId)
+                    .getLibraryWithUserData(userId)
                     .leftJoin(
                         CategoryMangaTable,
                         onColumn = { MangaTable.id },
                         otherColumn = { CategoryMangaTable.manga },
                         additionalConstraint = { CategoryMangaTable.user eq userId },
                     ).selectAll()
-                    .where { MangaUserTable.inLibrary eq true }
-                    .andWhere { CategoryMangaTable.manga.isNull() }
+                    .where { CategoryMangaTable.manga.isNull() }
             } else {
                 CategoryMangaTable
-                    .leftJoin(MangaTable.getWithUserData(userId))
+                    .innerJoin(MangaTable.getLibraryWithUserData(userId))
                     .selectAll()
                     .where { CategoryMangaTable.category eq categoryId and (CategoryMangaTable.user eq userId) }
-                    .andWhere { MangaUserTable.inLibrary eq true }
             }.count().toInt()
         }
 
