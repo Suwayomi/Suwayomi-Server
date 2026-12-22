@@ -59,17 +59,24 @@ class PersistentCookieStore(
     ) {
         lock.withLock {
             val domainsToSave = mutableSetOf<String>()
-            // Append or replace the cookies for this domain.
+            // Append, replace, or delete expired cookies for this domain.
             for (cookie in cookies) {
                 val cookiesForDomain = cookieMap[cookie.domain].orEmpty().toMutableList()
-                // Find a cookie with the same name. Replace it if found, otherwise add a new one.
                 val pos = cookiesForDomain.indexOfFirst { it.name == cookie.name }
-                if (pos == -1) {
+                if (cookie.hasExpired()) {
+                    if (pos != -1) {
+                        cookiesForDomain.removeAt(pos)
+                    }
+                } else if (pos == -1) {
                     cookiesForDomain.add(cookie)
                 } else {
                     cookiesForDomain[pos] = cookie
                 }
-                cookieMap[cookie.domain] = cookiesForDomain
+                if (cookiesForDomain.isEmpty()) {
+                    cookieMap.remove(cookie.domain)
+                } else {
+                    cookieMap[cookie.domain] = cookiesForDomain
+                }
                 domainsToSave.add(cookie.domain)
             }
 
@@ -106,6 +113,7 @@ class PersistentCookieStore(
                 .filter {
                     url.host.endsWith(it.key)
                 }.flatMap { it.value }
+                .filter { !it.hasExpired() }
         }
 
     override fun add(
@@ -113,32 +121,40 @@ class PersistentCookieStore(
         cookie: HttpCookie,
     ) {
         lock.withLock {
-            val cookie = cookie.toCookie(uri?.host) ?: return@withLock
-            val cookiesForDomain = cookieMap[cookie.domain].orEmpty().toMutableList()
-            // Find a cookie with the same name. Replace it if found, otherwise add a new one.
-            val pos = cookiesForDomain.indexOfFirst { it.name == cookie.name }
-            if (pos == -1) {
-                cookiesForDomain.add(cookie)
+            val parsedCookie = cookie.toCookie(uri?.host) ?: return@withLock
+            val cookiesForDomain = cookieMap[parsedCookie.domain].orEmpty().toMutableList()
+            val pos = cookiesForDomain.indexOfFirst { it.name == parsedCookie.name }
+            if (parsedCookie.hasExpired()) {
+                if (pos != -1) {
+                    cookiesForDomain.removeAt(pos)
+                }
+            } else if (pos == -1) {
+                cookiesForDomain.add(parsedCookie)
             } else {
-                cookiesForDomain[pos] = cookie
+                cookiesForDomain[pos] = parsedCookie
             }
-            cookieMap[cookie.domain] = cookiesForDomain
-            saveToDisk(setOf(cookie.domain))
+            if (cookiesForDomain.isEmpty()) {
+                cookieMap.remove(parsedCookie.domain)
+            } else {
+                cookieMap[parsedCookie.domain] = cookiesForDomain
+            }
+            saveToDisk(setOf(parsedCookie.domain))
         }
     }
 
     override fun getCookies(): List<HttpCookie> =
         lock.withLock {
-            cookieMap.values.flatMap {
-                it.map {
-                    it.toHttpCookie()
-                }
-            }
+            cookieMap.values
+                .flatMap { it }
+                .filter { !it.hasExpired() }
+                .map { it.toHttpCookie() }
         }
 
     fun getStoredCookies(): List<Cookie> =
         lock.withLock {
-            cookieMap.values.flatMap { it }
+            cookieMap.values
+                .flatMap { it }
+                .filter { !it.hasExpired() }
         }
 
     override fun getURIs(): List<URI> =
@@ -204,7 +220,9 @@ class PersistentCookieStore(
             .domain((domain ?: urlDomain ?: return null).removePrefix("."))
             .path(path ?: "/")
             .also {
-                if (maxAge != -1L) {
+                if (maxAge == 0L || maxAge < -1L) {
+                    it.expiresAt(0L)
+                } else if (maxAge > 0L) {
                     it.expiresAt(System.currentTimeMillis() + maxAge.seconds.inWholeMilliseconds)
                 } else {
                     it.expiresAt(Long.MAX_VALUE)
