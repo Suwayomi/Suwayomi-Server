@@ -3830,19 +3830,17 @@ public class View implements Drawable.Callback, KeyEvent.Callback,
     }
 
     public boolean isHorizontalScrollBarEnabled() {
-        throw new RuntimeException("Stub!");
+        return false;
     }
 
     public void setHorizontalScrollBarEnabled(boolean horizontalScrollBarEnabled) {
-        throw new RuntimeException("Stub!");
     }
 
     public boolean isVerticalScrollBarEnabled() {
-        throw new RuntimeException("Stub!");
+        return false;
     }
 
     public void setVerticalScrollBarEnabled(boolean verticalScrollBarEnabled) {
-        throw new RuntimeException("Stub!");
     }
 
     protected void recomputePadding() {
