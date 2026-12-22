@@ -91,17 +91,22 @@ class MangaMutation {
             }
         }.apply {
             if (patch.inLibrary != null) {
-                transaction {
-                    // try to initialize uninitialized in library manga to ensure that the expected data is available (chapter list, metadata, ...)
+                if (patch.inLibrary) {
+                    // try to initialize uninitialized in-library manga (or manga whose chapters were never fetched)
+                    // to ensure that the expected data is available (chapter list, metadata, ...)
                     val mangas =
                         transaction {
                             MangaTable
                                 .selectAll()
-                                .where { (MangaTable.id inList ids) and (MangaTable.initialized eq false) }
-                                .map { MangaTable.toDataClass(it) }
+                                .where {
+                                    (MangaTable.id inList ids) and
+                                        ((MangaTable.initialized eq false) or (MangaTable.chaptersLastFetchedAt eq 0L))
+                                }.map { MangaTable.toDataClass(it) }
                         }
 
-                    updater.addMangasToQueue(mangas, userId)
+                    if (mangas.isNotEmpty()) {
+                        updater.addMangasToQueue(mangas, userId)
+                    }
                 }
 
                 ids.forEach {
