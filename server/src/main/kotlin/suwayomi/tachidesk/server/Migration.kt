@@ -197,19 +197,36 @@ private val migrationPreferences =
             Context.MODE_PRIVATE,
         )
 
-private val version by lazy { migrationPreferences.getInt("version", 0) }
+private const val LEGACY_PRE_DB_STARTUP_VERSION = 4
+private val legacyVersion by lazy { migrationPreferences.getInt("version", 0) }
+
+private val preDbVersion by lazy {
+    migrationPreferences.getInt(MigrationType.PRE_DB_STARTUP.name, minOf(legacyVersion, LEGACY_PRE_DB_STARTUP_VERSION))
+}
+private val postDbVersion by lazy {
+    migrationPreferences.getInt(
+        MigrationType.POST_DB_STARTUP.name,
+        maxOf(
+            0,
+            legacyVersion - LEGACY_PRE_DB_STARTUP_VERSION,
+        ),
+    )
+}
 
 private suspend fun runMigrations(
     type: MigrationType,
-    startIndex: Int,
+    version: Int,
     applicationDirs: ApplicationDirs,
 ) {
     val logger = KotlinLogging.logger("Migration(type= ${type.name})")
+
+    logger.info { "Running migrations, previous version $version, target version ${MIGRATIONS[type]?.size}" }
+
     try {
         val migrations = MIGRATIONS[type].orEmpty()
 
         migrations.forEachIndexed { index, (migrationName, migrationFunction) ->
-            val migrationVersion = startIndex + index + 1
+            val migrationVersion = index + 1
 
             val isMigrationRequired = version < migrationVersion
             if (!isMigrationRequired) {
@@ -221,8 +238,10 @@ private suspend fun runMigrations(
 
             migrationFunction(applicationDirs)
 
-            migrationPreferences.edit().putInt("version", migrationVersion).commit()
+            migrationPreferences.edit().putInt(type.name, migrationVersion).commit()
         }
+
+        logger.info { "Migrations finished successfully" }
     } catch (e: Exception) {
         logger.error(e) { "Failed to run migrations" }
         shutdownApp(ExitCode.MigrationsRunFailure)
@@ -233,15 +252,9 @@ suspend fun runMigrations(
     applicationDirs: ApplicationDirs,
     dbStartup: () -> Unit,
 ) {
-    val logger = KotlinLogging.logger("Migration")
-
-    logger.info { "Running migrations, previous version $version, target version ${MIGRATIONS.flatMap { it.value }.size}" }
-
-    runMigrations(MigrationType.PRE_DB_STARTUP, 0, applicationDirs)
+    runMigrations(MigrationType.PRE_DB_STARTUP, preDbVersion, applicationDirs)
 
     dbStartup()
 
-    runMigrations(MigrationType.POST_DB_STARTUP, PRE_DB_STARTUP_MIGRATIONS.size, applicationDirs)
-
-    logger.info { "Migrations finished successfully" }
+    runMigrations(MigrationType.POST_DB_STARTUP, postDbVersion, applicationDirs)
 }
