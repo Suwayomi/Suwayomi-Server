@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Network/WebView**) Fix configured SOCKS proxy not being used by WebView and Cloudflare bypass
 - (**Syncyomi**) Report chapters a source dropped to SyncYomi
 - (**Syncyomi**) Send library removals and history-only changes to SyncYomi
+- (**Thumbnails**) Deduplicate concurrent cover fetches and briefly cache remote cover failures
 - (**Thumbnails**) Refresh the thumbnail URL when its host is unreachable
 - (**Tracker**) Fix the possibility of attempting to insert multiple track searches
 - (**TrayIcon**) Use DorkBox OS 1.11 to restore tray menus on localized Windows
