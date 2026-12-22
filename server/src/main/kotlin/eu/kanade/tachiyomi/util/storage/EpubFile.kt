@@ -4,6 +4,7 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.parser.Parser
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
@@ -71,7 +72,7 @@ class EpubFile(
      */
     fun getPackageDocument(ref: String): Document {
         val entry = zip.getEntry(ref)
-        return zip.getInputStream(entry).use { Jsoup.parse(it, null, "") }
+        return zip.getInputStream(entry).use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
     }
 
     /**

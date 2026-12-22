@@ -130,34 +130,38 @@ object HAScheduler {
                 var lastExecutionTime = System.currentTimeMillis()
 
                 override fun run() {
-                    val currentTime = System.currentTimeMillis()
-                    val elapsedTime = currentTime - lastExecutionTime
-                    lastExecutionTime = currentTime
+                    try {
+                        val currentTime = System.currentTimeMillis()
+                        val elapsedTime = currentTime - lastExecutionTime
+                        lastExecutionTime = currentTime
 
-                    val systemWasInHibernation = elapsedTime > interval.inWholeMilliseconds + HIBERNATION_THRESHOLD
-                    if (systemWasInHibernation) {
-                        logger.debug {
-                            "System hibernation detected, task was delayed by " +
-                                "${elapsedTime - interval.inWholeMilliseconds}ms"
-                        }
-                        scheduledTasks.toList().forEach {
-                            val wasLastExecutionMissed = currentTime - it.getLastExecutionTime() - elapsedTime < 0
-                            if (wasLastExecutionMissed) {
-                                logger.debug { "$it missed its execution, executing now..." }
+                        val systemWasInHibernation = elapsedTime > interval.inWholeMilliseconds + HIBERNATION_THRESHOLD
+                        if (systemWasInHibernation) {
+                            logger.debug {
+                                "System hibernation detected, task was delayed by " +
+                                    "${elapsedTime - interval.inWholeMilliseconds}ms"
+                            }
+                            scheduledTasks.toList().forEach {
+                                val wasLastExecutionMissed = currentTime - it.getLastExecutionTime() - elapsedTime < 0
+                                if (wasLastExecutionMissed) {
+                                    logger.debug { "$it missed its execution, executing now..." }
 
-                                when (it) {
-                                    is HATask -> reschedule(it.id, it.interval)
-                                    is HACronTask -> rescheduleCron(it.id, it.cronExpr)
+                                    when (it) {
+                                        is HATask -> reschedule(it.id, it.interval)
+                                        is HACronTask -> rescheduleCron(it.id, it.cronExpr)
+                                    }
+
+                                    it.execute()
                                 }
 
-                                it.execute()
-                            }
-
-                            // queue is ordered by next execution time, thus, loop can be exited early
-                            if (!wasLastExecutionMissed) {
-                                return@forEach
+                                // queue is ordered by next execution time, thus, loop can be exited early
+                                if (!wasLastExecutionMissed) {
+                                    return@forEach
+                                }
                             }
                         }
+                    } catch (e: Throwable) {
+                        logger.warn(e) { "Failed to execute scheduled tasks after hibernation resumption" }
                     }
                 }
             },
@@ -188,7 +192,11 @@ object HAScheduler {
                 }
 
                 lastExecutionTime = System.currentTimeMillis()
-                execute()
+                try {
+                    execute()
+                } catch (e: Throwable) {
+                    logger.warn(e) { "Failed to execute timer task $execute" }
+                }
             }
         }
     }

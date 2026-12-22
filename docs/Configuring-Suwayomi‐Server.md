@@ -51,7 +51,7 @@ server.webUIEnabled = true
 server.initialOpenInBrowserEnabled = true
 server.webUIInterface = "browser" # "browser" or "electron"
 server.electronPath = ""
-server.webUIFlavor = "WebUI" # "WebUI" or "Custom"
+server.webUIFlavor = "WebUI" # "WebUI", "VUI", "Tsumiru" or "Custom"
 server.webUIChannel = preview # "BUNDLED" or "STABLE" or "PREVIEW"
 server.webUIUpdateCheckInterval = 23
 server.webUISubpath = ""
@@ -60,7 +60,7 @@ server.webUISubpath = ""
 - `server.initialOpenInBrowserEnabled` controls if Suwayomi will attempt to open a brwoser/electron window on startup, disabling this on headless servers is recommended.
 - `server.webUIInterface` which web interface Suwayomi should launch on startup, options are `"browser"` and `"electron"`
 - `server.electronPath` path of the main electron executable, should be in double quotes
-- `server.webUIFlavor` set `"WebUI"` to make the server download and update Suwayomi-WebUI automatically or `"Custom"` if you want the server to serve a custom web interface that you manage by yourself.
+- `server.webUIFlavor` set `"WebUI"` to make the server download and update Suwayomi-WebUI automatically, `"VUI"` for Suwayomi-VUI, `"Tsumiru"` for Suwayomi-Tsumiru, or `"Custom"` if you want the server to serve a custom web interface that you manage by yourself.
   - Note: "Custom" would be useful if you want to test preview versions of Suwayomi-WebUI or when you are using or developing other web interfaces like the web version of Suwayomi-Sorayomi.
 - `server.webUIChannel` allows to choose which update channel to use (only valid when flavor is set to "WebUI"). Use `"BUNDLED"` to use the version included in the server download, `"STABLE"` to use the latest stable release or `"PREVIEW"` to use the latest preview release (potentially buggy).
 - `server.webUIUpdateCheckInterval` the interval time in hours at which to check for updates. Use `0` to disable update checking.
@@ -262,7 +262,7 @@ server.koreaderSyncStrategyForward = PROMPT # PROMPT, KEEP_LOCAL, KEEP_REMOTE, D
 server.koreaderSyncStrategyBackward = DISABLED # PROMPT, KEEP_LOCAL, KEEP_REMOTE, DISABLED
 ```
 - `server.koreaderSyncChecksumMethod` the method by which to identify chapters at the KOReader Sync Server. BINARY includes the entire contents of the chapter, and is thus more expensive, but may be convenient to catch updated chapters. FILENAME only matches when KOReader keeps the server file names of the downloads ("Use server filenames" in the catalog settings). **Deprecated:** now per-user.
-- `server.koreaderSyncPercentageTolerance` when syncing read progress for a chapter from other devices, how much difference (absolute) is allowed to be ignored. When above this tolerance, Suwayomi's read progress will be replaced by the remote device's according to the specified strategy. The strategy is chosed from `server.koreaderSyncStrategyForward` and `server.koreaderSyncStrategyBackward` based on the timestamps of the last read. **Deprecated:** now per-user.
+- `server.koreaderSyncPercentageTolerance` when syncing read progress for a chapter from other devices, how much difference (absolute) is allowed to be ignored. When above this tolerance, Suwayomi's read progress will be replaced by the remote device's according to the specified strategy. The strategy is chosen from `server.koreaderSyncStrategyForward` and `server.koreaderSyncStrategyBackward` based on the timestamps of the last read. **Deprecated:** now per-user.
 - `server.koreaderSyncStrategyForward` the strategy to apply when remote progress is newer than local. **Deprecated:** now per-user.
 - `server.koreaderSyncStrategyBackward` the strategy to apply when remote progress is older than local. **Deprecated:** now per-user.
 
