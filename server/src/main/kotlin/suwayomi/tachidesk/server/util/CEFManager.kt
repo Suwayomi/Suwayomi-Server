@@ -1,7 +1,6 @@
 package suwayomi.tachidesk.server.util
 
 import android.text.format.Formatter
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.ProgressListener
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.newCachelessCallWithProgress
@@ -156,7 +155,6 @@ object CEFManager {
                     LogSeverity.LOGSEVERITY_DEFAULT
                 },
             ) { config ->
-                config.cefSettings.user_agent = Injekt.get<NetworkHelper>().defaultUserAgentProvider()
                 buildSocksProxyUrl()?.let { config.appArgsAsList.add("--proxy-server=$it") }
 
                 // this is essentially https://github.com/JetBrains/jcef/blob/5b93e5b916068316f1c8e7f8a59bf958d5ffd6e1/java/org/cef/CefApp.java#L777

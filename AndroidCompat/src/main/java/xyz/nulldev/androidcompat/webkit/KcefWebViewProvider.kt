@@ -1811,10 +1811,11 @@ class KcefWebViewProvider(
 
     private suspend fun setUserAgent() {
         val ua = settings.userAgentString ?: return
+        val metadata = settings.getUserAgentMetadata() ?: KcefWebSettings.userAgentMetadataForOrNull(ua)
         val args =
             buildJsonObject {
                 put("userAgent", ua)
-                settings.getUserAgentMetadata()?.let {
+                metadata?.let {
                     Log.d(TAG, "Using user-agent $ua with metadata $it")
                     put("userAgentMetadata", Json.encodeToJsonElement(it))
                 }
