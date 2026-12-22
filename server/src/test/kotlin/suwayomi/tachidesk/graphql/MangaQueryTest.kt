@@ -7,7 +7,6 @@ import org.junit.jupiter.api.AfterEach
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
 import suwayomi.tachidesk.test.clearTables
 import suwayomi.tachidesk.test.createLibraryManga
@@ -15,8 +14,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class MangaQueryTest : GraphQLTest() {
-    private val user2: UserType = UserType.Admin(2)
-
     @Test
     fun mangaReturnsMangaForOwner() {
         val mangaId = createLibraryManga("Owner Manga")
@@ -46,6 +43,7 @@ class MangaQueryTest : GraphQLTest() {
     @Test
     fun mangaIsNotInLibraryForOtherUser() {
         val mangaId = createLibraryManga("Isolated Manga")
+        val otherUser = createNsfwUser("isolationquery1")
 
         val response =
             graphql(
@@ -61,7 +59,7 @@ class MangaQueryTest : GraphQLTest() {
                 }
                 """.trimIndent(),
                 mapOf("id" to mangaId),
-                user = user2,
+                user = otherUser,
             )
 
         response.assertNoErrors()
@@ -108,7 +106,7 @@ class MangaQueryTest : GraphQLTest() {
                     }
                 }
                 """.trimIndent(),
-                user = user2,
+                user = createNsfwUser("isolationquery2"),
             )
 
         response.assertNoErrors()

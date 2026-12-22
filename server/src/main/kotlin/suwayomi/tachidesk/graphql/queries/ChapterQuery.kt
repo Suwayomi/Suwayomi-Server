@@ -45,6 +45,7 @@ import suwayomi.tachidesk.graphql.server.primitives.greaterNotUnique
 import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.ChapterNodeList
 import suwayomi.tachidesk.graphql.types.ChapterType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
@@ -228,9 +229,11 @@ class ChapterQuery {
         last: Int? = null,
         offset: Int? = null,
     ): ChapterNodeList {
+        val visibleOp = ExtensionVisibility.chapterOp(userId)
         val queryResults =
             transaction {
                 val res = ChapterTable.getWithUserData(userId).selectAll()
+                res.andWhere { visibleOp }
 
                 val libraryOp = filter?.getLibraryOp()
                 if (libraryOp != null) {

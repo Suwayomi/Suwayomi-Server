@@ -10,6 +10,9 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.AfterEach
+import suwayomi.tachidesk.global.impl.util.Bcrypt
+import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.global.model.table.UserPermissionsTable
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
@@ -17,8 +20,8 @@ import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.opds.repository.MangaRepository
 import suwayomi.tachidesk.opds.repository.NavigationRepository
-import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.test.ApplicationTest
+import suwayomi.tachidesk.test.grantNsfwAccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,6 +49,8 @@ class OpdsExploreNsfwTest : ApplicationTest() {
         override suspend fun getLatestUpdates(page: Int): MangasPage = MangasPage(emptyList(), false)
     }
 
+    private val userIdsToClean = mutableListOf<Int>()
+
     @AfterEach
     internal fun tearDown() {
         GetSource.unregisterSource(SAFE_SOURCE_ID)
@@ -54,7 +59,26 @@ class OpdsExploreNsfwTest : ApplicationTest() {
         transaction {
             SourceTable.deleteWhere { SourceTable.id inList listOf(SAFE_SOURCE_ID, NSFW_SOURCE_ID) }
             ExtensionTable.deleteWhere { ExtensionTable.name inList listOf(SAFE_EXT_NAME, NSFW_EXT_NAME) }
+            UserPermissionsTable.deleteWhere { UserPermissionsTable.user inList userIdsToClean }
+            UserAccountTable.deleteWhere { UserAccountTable.id inList userIdsToClean }
         }
+    }
+
+    private fun createUser(
+        username: String,
+        nsfw: Boolean = false,
+    ): Int {
+        val userId =
+            transaction {
+                UserAccountTable
+                    .insertAndGetId {
+                        it[UserAccountTable.username] = username
+                        it[UserAccountTable.password] = Bcrypt.encryptPassword("password")
+                    }.value
+            }
+        userIdsToClean += userId
+        if (nsfw) grantNsfwAccess(userId)
+        return userId
     }
 
     private fun insertExtension(
@@ -103,7 +127,8 @@ class OpdsExploreNsfwTest : ApplicationTest() {
     fun exploreSourcesHidesNsfwSourcesWithoutPermission() {
         createNsfwAndSafeSources()
 
-        val (entries, total) = NavigationRepository.getExploreSources(1, 1, includeNsfw = false)
+        val restricted = createUser("opds explore restricted")
+        val (entries, total) = NavigationRepository.getExploreSources(restricted, 1)
         val names = entries.map { it.name }.toSet()
 
         assertTrue("$SAFE_EXT_NAME (EN)" in names, "safe sources should be visible")
@@ -117,7 +142,8 @@ class OpdsExploreNsfwTest : ApplicationTest() {
     fun exploreSourcesShowsNsfwSourcesWithPermission() {
         createNsfwAndSafeSources()
 
-        val (entries, total) = NavigationRepository.getExploreSources(1, 1, includeNsfw = true)
+        val granted = createUser("opds explore granted", nsfw = true)
+        val (entries, total) = NavigationRepository.getExploreSources(granted, 1)
         val names = entries.map { it.name }.toSet()
 
         assertTrue("$SAFE_EXT_NAME (EN)" in names, "safe sources should be visible")
@@ -127,11 +153,12 @@ class OpdsExploreNsfwTest : ApplicationTest() {
     }
 
     @Test
-    fun mangaBySourceForbiddenForNsfwSourceWithoutPermission() {
+    fun mangaBySourceNotInstalledForNsfwSourceWithoutPermission() {
         createNsfwAndSafeSources()
 
-        assertFailsWith<ForbiddenException> {
-            runBlocking { MangaRepository.getMangaBySource(1, NSFW_SOURCE_ID, 1, "popular", includeNsfw = false) }
+        val restricted = createUser("opds source restricted")
+        assertFailsWith<StubSource.SourceNotInstalledException> {
+            runBlocking { MangaRepository.getMangaBySource(restricted, NSFW_SOURCE_ID, 1, "popular") }
         }
     }
 
@@ -139,8 +166,9 @@ class OpdsExploreNsfwTest : ApplicationTest() {
     fun mangaBySourceAllowedForSafeSourceWithoutPermission() {
         createNsfwAndSafeSources()
 
+        val restricted = createUser("opds safe source restricted")
         val (entries, hasNextPage) =
-            runBlocking { MangaRepository.getMangaBySource(1, SAFE_SOURCE_ID, 1, "popular", includeNsfw = false) }
+            runBlocking { MangaRepository.getMangaBySource(restricted, SAFE_SOURCE_ID, 1, "popular") }
 
         assertTrue(entries.isEmpty())
         assertEquals(false, hasNextPage)
@@ -150,8 +178,9 @@ class OpdsExploreNsfwTest : ApplicationTest() {
     fun mangaBySourceAllowedForNsfwSourceWithPermission() {
         createNsfwAndSafeSources()
 
+        val granted = createUser("opds source granted", nsfw = true)
         val (entries, hasNextPage) =
-            runBlocking { MangaRepository.getMangaBySource(1, NSFW_SOURCE_ID, 1, "popular", includeNsfw = true) }
+            runBlocking { MangaRepository.getMangaBySource(granted, NSFW_SOURCE_ID, 1, "popular") }
 
         assertTrue(entries.isEmpty())
         assertEquals(false, hasNextPage)

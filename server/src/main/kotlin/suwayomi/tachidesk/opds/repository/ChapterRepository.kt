@@ -21,12 +21,14 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.chapter.refreshChapterPageList
 import suwayomi.tachidesk.manga.impl.chapter.updateChapterPersistence
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
@@ -226,6 +228,7 @@ object ChapterRepository {
                         ChapterTable.columns + ChapterUserTable.columns + MangaTable.title + MangaTable.author +
                             MangaTable.thumbnail_url,
                     ).where(condition)
+                    .andWhere { ExtensionVisibility.mangaOp(userId) }
 
             val totalCount = query.count()
 

@@ -53,7 +53,6 @@ import suwayomi.tachidesk.graphql.types.ExtensionType
 import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
-import suwayomi.tachidesk.server.user.UserPermission
 import java.util.concurrent.CompletableFuture
 
 class ExtensionQuery {
@@ -61,17 +60,7 @@ class ExtensionQuery {
     fun extension(
         dataFetchingEnvironment: DataFetchingEnvironment,
         pkgName: String,
-        @GraphQLIgnore
-        permissions: List<UserPermission>,
-    ): CompletableFuture<ExtensionType> =
-        dataFetchingEnvironment.getValueFromDataLoader<String, ExtensionType>("ExtensionDataLoader", pkgName).thenApply { extension ->
-            // if (extension != null && extension.contentWarning >= ContentWarning.MIXED &&
-            //     !permissions.hasPermission(UserPermission.ACCESS_NSFW)
-            // ) {
-            //     throw ForbiddenException()
-            // }
-            extension
-        }
+    ): CompletableFuture<ExtensionType> = dataFetchingEnvironment.getValueFromDataLoader("ExtensionDataLoader", pkgName)
 
     enum class ExtensionOrderBy(
         override val column: Column<*>,
@@ -215,8 +204,6 @@ class ExtensionQuery {
     @RequireAuth
     fun extensions(
         @GraphQLIgnore
-        permissions: List<UserPermission>,
-        @GraphQLIgnore
         userId: Int,
         dataFetchingEnvironment: DataFetchingEnvironment,
         condition: ExtensionCondition? = null,
@@ -239,6 +226,7 @@ class ExtensionQuery {
         offset: Int? = null,
     ): ExtensionNodeList {
         val visibleOp = ExtensionVisibility.extensionOp(userId)
+        val ratingOp = ExtensionVisibility.ratingOp(userId)
         val queryResults =
             transaction {
                 val res = ExtensionTable.selectAll()
@@ -247,11 +235,7 @@ class ExtensionQuery {
 
                 res.applyOps(userId, condition, filter)
                 res.andWhere { visibleOp or ExtensionType.hasStoreListingOp() }
-
-                // hide NSFW extensions from users without the NSFW permission
-                // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
-                //     res.andWhere { ExtensionTable.contentWarning less ContentWarning.MIXED.ordinal }
-                // }
+                res.andWhere { ratingOp }
 
                 val baseSort = listOf(ExtensionOrder(ExtensionOrderBy.PKG_NAME, SortOrder.ASC))
                 val deprecatedSort = listOfNotNull(orderBy?.let { ExtensionOrder(orderBy, orderByType) })

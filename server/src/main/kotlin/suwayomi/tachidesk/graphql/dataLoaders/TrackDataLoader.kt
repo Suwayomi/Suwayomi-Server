@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.core.Slf4jSqlDebugLogger
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -25,6 +26,7 @@ import suwayomi.tachidesk.graphql.types.TrackRecordNodeList.Companion.toNodeList
 import suwayomi.tachidesk.graphql.types.TrackRecordType
 import suwayomi.tachidesk.graphql.types.TrackStatusType
 import suwayomi.tachidesk.graphql.types.TrackerType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 import suwayomi.tachidesk.manga.impl.track.tracker.model.toTrack
 import suwayomi.tachidesk.manga.impl.track.tracker.model.toTrackSearch
@@ -197,6 +199,7 @@ class TrackRecordsForTrackerIdDataLoader : KotlinDataLoader<Int, TrackRecordNode
                         TrackRecordTable
                             .selectAll()
                             .where { TrackRecordTable.trackerId inIds ids and (TrackRecordTable.user eq userId) }
+                            .andWhere { ExtensionVisibility.trackRecordOp(userId) }
                             .map { TrackRecordType(it) }
                             .groupBy { it.trackerId }
                     ids.map { (trackRecordsBySyncId[it] ?: emptyList()).toNodeList() }
@@ -219,6 +222,7 @@ class TrackRecordCountForTrackerIdDataLoader : KotlinDataLoader<Int, Int> {
                         TrackRecordTable
                             .select(TrackRecordTable.trackerId, count)
                             .where { TrackRecordTable.trackerId inIds ids and (TrackRecordTable.user eq userId) }
+                            .andWhere { ExtensionVisibility.trackRecordOp(userId) }
                             .groupBy(TrackRecordTable.trackerId)
                             .associate { it[TrackRecordTable.trackerId] to it[count].toInt() }
                     ids.map { countByTrackerId[it] ?: 0 }
@@ -240,6 +244,7 @@ class TrackRecordDataLoader : KotlinDataLoader<Int, TrackRecordType> {
                         TrackRecordTable
                             .selectAll()
                             .where { TrackRecordTable.id inIds ids and (TrackRecordTable.user eq userId) }
+                            .andWhere { ExtensionVisibility.trackRecordOp(userId) }
                             .map { TrackRecordType(it) }
                             .associateBy { it.id }
                     ids.map { trackRecordsId[it] }

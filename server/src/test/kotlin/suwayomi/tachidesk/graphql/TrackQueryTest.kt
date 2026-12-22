@@ -10,7 +10,6 @@ import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable
-import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
 import suwayomi.tachidesk.test.clearTables
 import suwayomi.tachidesk.test.createLibraryManga
@@ -19,8 +18,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TrackQueryTest : GraphQLTest() {
-    private val user2: UserType = UserType.Admin(2)
-
     private fun createTrackRecord(
         mangaId: Int,
         user: Int,
@@ -111,7 +108,7 @@ class TrackQueryTest : GraphQLTest() {
                 }
                 """.trimIndent(),
                 mapOf("id" to recordId),
-                user = user2,
+                user = createNsfwUser("trackother"),
             )
 
         // error is expected since single item queries error when not usable
@@ -156,7 +153,7 @@ class TrackQueryTest : GraphQLTest() {
                     }
                 }
                 """.trimIndent(),
-                user = user2,
+                user = createNsfwUser("trackother"),
             )
 
         response.assertNoErrors()

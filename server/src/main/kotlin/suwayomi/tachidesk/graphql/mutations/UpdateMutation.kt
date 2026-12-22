@@ -8,12 +8,15 @@ import kotlinx.coroutines.withTimeout
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.LibraryUpdateStatus
 import suwayomi.tachidesk.graphql.types.UpdateStatus
+import suwayomi.tachidesk.graphql.types.mangaIds
 import suwayomi.tachidesk.manga.impl.Category
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.server.JavalinSetup.future
 import uy.kohesive.injekt.injectLazy
 import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration.Companion.seconds
+import suwayomi.tachidesk.manga.impl.update.UpdateStatus as UpdateStatusModel
 
 class UpdateMutation {
     private val updater: IUpdater by injectLazy()
@@ -46,9 +49,8 @@ class UpdateMutation {
                 input.clientMutationId,
                 updateStatus =
                     withTimeout(30.seconds) {
-                        LibraryUpdateStatus(
-                            updater.updates.first(),
-                        )
+                        val updates = updater.updates.first()
+                        LibraryUpdateStatus(updates, ExtensionVisibility.visibleMangaIds(userId, updates.mangaIds()))
                     },
             )
         }
@@ -82,7 +84,7 @@ class UpdateMutation {
                 input.clientMutationId,
                 updateStatus =
                     withTimeout(30.seconds) {
-                        UpdateStatus(updater.status.first())
+                        visibleStatus(userId, updater.status.first())
                     },
             )
         }
@@ -117,11 +119,16 @@ class UpdateMutation {
                 input.clientMutationId,
                 updateStatus =
                     withTimeout(30.seconds) {
-                        UpdateStatus(updater.status.first())
+                        visibleStatus(userId, updater.status.first())
                     },
             )
         }
     }
+
+    private fun visibleStatus(
+        userId: Int,
+        status: UpdateStatusModel,
+    ): UpdateStatus = UpdateStatus(status, ExtensionVisibility.visibleMangaIds(userId, status.mangaIds()))
 
     data class UpdateStopInput(
         val clientMutationId: String? = null,

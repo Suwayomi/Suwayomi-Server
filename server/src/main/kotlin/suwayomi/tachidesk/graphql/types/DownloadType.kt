@@ -43,12 +43,18 @@ data class DownloadStatus(
     val state: DownloaderState,
     val queue: List<DownloadType>,
 ) {
-    constructor(downloadStatus: DownloadStatus) : this(
+    constructor(
+        downloadStatus: DownloadStatus,
+        visibleMangaIds: Set<Int>,
+    ) : this(
         when (downloadStatus.status) {
             Status.Stopped -> DownloaderState.STOPPED
             Status.Started -> DownloaderState.STARTED
         },
-        downloadStatus.queue.mapIndexed { index, item -> DownloadType(item, index) },
+        downloadStatus.queue
+            .withIndex()
+            .filter { it.value.mangaId in visibleMangaIds }
+            .map { DownloadType(it.value, it.index) },
     )
 }
 
@@ -64,13 +70,21 @@ data class DownloadUpdates(
     )
     val omittedUpdates: Boolean = false,
 ) {
-    constructor(downloadUpdates: DownloadUpdates) : this(
+    constructor(
+        downloadUpdates: DownloadUpdates,
+        visibleMangaIds: Set<Int>,
+    ) : this(
         when (downloadUpdates.status) {
             Status.Stopped -> DownloaderState.STOPPED
             Status.Started -> DownloaderState.STARTED
         },
-        downloadUpdates.updates.map { DownloadUpdate(it) },
-        downloadUpdates.initial?.mapIndexed { index, item -> DownloadType(item, index) },
+        downloadUpdates.updates
+            .filter { it.downloadQueueItem.mangaId in visibleMangaIds }
+            .map { DownloadUpdate(it) },
+        downloadUpdates.initial
+            ?.withIndex()
+            ?.filter { it.value.mangaId in visibleMangaIds }
+            ?.map { DownloadType(it.value, it.index) },
     )
 }
 

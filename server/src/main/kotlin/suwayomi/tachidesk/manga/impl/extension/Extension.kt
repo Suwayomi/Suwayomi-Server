@@ -58,6 +58,7 @@ import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.clearCachedImage
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.getImageResponse
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.saveImage
+import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.ExtensionUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
@@ -65,6 +66,9 @@ import suwayomi.tachidesk.manga.model.table.StubSourceTable
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.database.dbSuspendTransaction
 import suwayomi.tachidesk.server.database.dbTransaction
+import suwayomi.tachidesk.server.user.ForbiddenException
+import suwayomi.tachidesk.server.user.UserPermission
+import suwayomi.tachidesk.server.user.hasPermission
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
@@ -440,9 +444,15 @@ object Extension {
                         ExtensionTable.isInstalled,
                         ExtensionTable.versionCode,
                         ExtensionTable.isPrivate,
+                        ExtensionTable.contentWarning,
                     ).where { ExtensionTable.pkgName eq pkgName }
                     .firstOrNull()
             }
+        val restricted = userId != null && !hasPermission(userId, UserPermission.ACCESS_NSFW)
+        if (restricted && (extension?.get(ExtensionTable.contentWarning) ?: 0) >= ContentWarning.MIXED.ordinal) {
+            extPackage.file.deleteExisting()
+            throw ForbiddenException()
+        }
 
         val isInstalled = extension?.get(ExtensionTable.isInstalled) ?: isUpdate
         val existingIsPrivate = extension?.get(ExtensionTable.isPrivate)
@@ -509,6 +519,11 @@ object Extension {
                     .getString(METADATA_NSFW)
                     ?.toIntOrNull() ?: 0
             }
+        }
+
+        if (restricted && contentWarning >= ContentWarning.MIXED.ordinal) {
+            extPackage.file.deleteExisting()
+            throw ForbiddenException()
         }
 
         val sourceClass =
@@ -909,15 +924,25 @@ object Extension {
         }
     }
 
-    suspend fun updateExtension(pkgName: String): String {
+    suspend fun updateExtension(
+        pkgName: String,
+        userId: Int? = null,
+    ): String {
         val targetExtension =
             checkNotNull(ExtensionsList.updateMap[pkgName]) {
                 "Extension update information for \"$pkgName\" missing. Refetch the extensions"
             }
+        if (
+            targetExtension.contentWarning >= ContentWarning.MIXED &&
+            userId != null &&
+            !hasPermission(userId, UserPermission.ACCESS_NSFW)
+        ) {
+            throw ForbiddenException()
+        }
 
         logger.debug { "Updating $pkgName to ${targetExtension.versionName}" }
 
-        val result = installExtension(pkgName, isUpdate = true)
+        val result = installExtension(pkgName, userId = userId, isUpdate = true)
 
         ExtensionsList.updateMap.remove(pkgName)
 

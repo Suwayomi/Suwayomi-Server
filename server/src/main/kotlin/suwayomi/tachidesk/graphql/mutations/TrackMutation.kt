@@ -12,6 +12,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.TrackRecordType
 import suwayomi.tachidesk.graphql.types.TrackerType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.track.Track
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable
@@ -144,6 +145,7 @@ class TrackMutation {
         val (clientMutationId, mangaId, trackerId, remoteId, private) = input
 
         return future {
+            ExtensionVisibility.requireManga(userId, listOf(mangaId))
             Track.bind(
                 userId,
                 mangaId,
@@ -188,6 +190,8 @@ class TrackMutation {
         val (clientMutationId, mangaId, trackRecordId) = input
 
         return future {
+            ExtensionVisibility.requireManga(userId, listOf(mangaId))
+            ExtensionVisibility.requireTrackRecords(userId, listOf(trackRecordId))
             val boundTrackRecordId = Track.bindTrackRecord(userId, mangaId, trackRecordId)
 
             val trackRecord =
@@ -221,6 +225,7 @@ class TrackMutation {
         val (clientMutationId, recordId) = input
 
         return future {
+            ExtensionVisibility.requireTrackRecords(userId, listOf(recordId))
             Track.refresh(userId, recordId)
             val trackRecord =
                 transaction {
@@ -259,6 +264,7 @@ class TrackMutation {
         val (clientMutationId, recordId, deleteRemoteTrack) = input
 
         return future {
+            ExtensionVisibility.requireTrackRecords(userId, listOf(recordId))
             Track.unbind(userId, recordId, deleteRemoteTrack)
             val trackRecord =
                 transaction {
@@ -295,6 +301,7 @@ class TrackMutation {
         val (clientMutationId, mangaId) = input
 
         return future {
+            ExtensionVisibility.requireManga(userId, listOf(mangaId))
             Track.trackChapter(userId, mangaId)
             val trackRecords =
                 transaction {
@@ -340,6 +347,7 @@ class TrackMutation {
         input: UpdateTrackInput,
     ): CompletableFuture<UpdateTrackPayload> =
         future {
+            ExtensionVisibility.requireTrackRecords(userId, listOf(input.recordId))
             Track.update(
                 userId,
                 Track.UpdateInput(

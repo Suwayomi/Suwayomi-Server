@@ -14,6 +14,7 @@ import suwayomi.tachidesk.manga.impl.Chapter
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.Page
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
@@ -44,19 +45,22 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, opds ->
-                if (opds == true) {
-                    ctx.getAttribute(Attribute.TachideskUser).requireUserWithBasicFallback(ctx)
-                } else {
-                    ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                }
+                val userId =
+                    if (opds == true) {
+                        ctx.getAttribute(Attribute.TachideskUser).requireUserWithBasicFallback(ctx)
+                    } else {
+                        ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                    }
                 ctx.future {
-                    future { Manga.getMangaThumbnail(mangaId) }
-                        .thenApply {
-                            ctx.header("content-type", it.second)
-                            val httpCacheSeconds = 1.days.inWholeSeconds
-                            ctx.header("cache-control", "max-age=$httpCacheSeconds")
-                            ctx.result(it.first)
-                        }
+                    future {
+                        ExtensionVisibility.requireManga(userId, listOf(mangaId))
+                        Manga.getMangaThumbnail(mangaId)
+                    }.thenApply {
+                        ctx.header("content-type", it.second)
+                        val httpCacheSeconds = 1.days.inWholeSeconds
+                        ctx.header("cache-control", "max-age=$httpCacheSeconds")
+                        ctx.result(it.first)
+                    }
                 }
             },
             withResults = {
@@ -91,6 +95,7 @@ object MangaController {
                     }
                 ctx.future {
                     future {
+                        ExtensionVisibility.requireManga(userId, listOf(mangaId))
                         Page.getPageImageServe(
                             userId = userId,
                             mangaId = mangaId,
@@ -142,24 +147,28 @@ object MangaController {
                 val contentType = userConfig.opdsCbzMimetype.value(userId).mediaType
                 if (ctx.method() == HandlerType.HEAD) {
                     ctx.future {
-                        future { ChapterDownloadHelper.getCbzMetadataForDownload(chapterId) }
-                            .thenApply { (fileName, fileSize) ->
-                                ctx.header("Content-Type", contentType)
-                                ctx.header("Content-Disposition", "attachment; filename=\"$fileName\"")
-                                ctx.header("Content-Length", fileSize.toString())
-                                ctx.status(HttpStatus.OK)
-                            }
+                        future {
+                            ExtensionVisibility.requireChapters(userId, listOf(chapterId))
+                            ChapterDownloadHelper.getCbzMetadataForDownload(chapterId)
+                        }.thenApply { (fileName, fileSize) ->
+                            ctx.header("Content-Type", contentType)
+                            ctx.header("Content-Disposition", "attachment; filename=\"$fileName\"")
+                            ctx.header("Content-Length", fileSize.toString())
+                            ctx.status(HttpStatus.OK)
+                        }
                     }
                 } else {
                     val shouldMarkAsRead = markAsRead ?: false
                     ctx.future {
-                        future { ChapterDownloadHelper.getCbzForDownload(userId, chapterId, shouldMarkAsRead) }
-                            .thenApply { (inputStream, fileName, fileSize) ->
-                                ctx.header("Content-Type", contentType)
-                                ctx.header("Content-Disposition", "attachment; filename=\"$fileName\"")
-                                ctx.header("Content-Length", fileSize.toString())
-                                ctx.result(inputStream)
-                            }
+                        future {
+                            ExtensionVisibility.requireChapters(userId, listOf(chapterId))
+                            ChapterDownloadHelper.getCbzForDownload(userId, chapterId, shouldMarkAsRead)
+                        }.thenApply { (inputStream, fileName, fileSize) ->
+                            ctx.header("Content-Type", contentType)
+                            ctx.header("Content-Disposition", "attachment; filename=\"$fileName\"")
+                            ctx.header("Content-Length", fileSize.toString())
+                            ctx.result(inputStream)
+                        }
                     }
                 }
             },

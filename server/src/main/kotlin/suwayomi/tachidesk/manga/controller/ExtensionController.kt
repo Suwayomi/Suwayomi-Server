@@ -10,9 +10,11 @@ package suwayomi.tachidesk.manga.controller
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.http.HttpStatus
 import suwayomi.tachidesk.manga.impl.extension.Extension
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.JavalinSetup.getAttribute
+import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.server.user.requireUser
 import suwayomi.tachidesk.server.util.handler
 import suwayomi.tachidesk.server.util.pathParam
@@ -33,15 +35,17 @@ object ExtensionController {
                 }
             },
             behaviorOf = { ctx, pkgName ->
-                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Extension.getExtensionIcon(pkgName) }
-                        .thenApply {
-                            ctx.header("content-type", it.second)
-                            val httpCacheSeconds = 365.days.inWholeSeconds
-                            ctx.header("cache-control", "max-age=$httpCacheSeconds, immutable")
-                            ctx.result(it.first)
-                        }
+                    future {
+                        if (!ExtensionVisibility.canSeeExtensionRating(userId, pkgName)) throw ForbiddenException()
+                        Extension.getExtensionIcon(pkgName)
+                    }.thenApply {
+                        ctx.header("content-type", it.second)
+                        val httpCacheSeconds = 365.days.inWholeSeconds
+                        ctx.header("cache-control", "max-age=$httpCacheSeconds, immutable")
+                        ctx.result(it.first)
+                    }
                 }
             },
             withResults = {

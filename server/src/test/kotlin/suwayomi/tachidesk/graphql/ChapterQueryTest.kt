@@ -11,7 +11,6 @@ import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
 import suwayomi.tachidesk.test.clearTables
 import suwayomi.tachidesk.test.createChapters
@@ -20,8 +19,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ChapterQueryTest : GraphQLTest() {
-    private val user2: UserType = UserType.Admin(2)
-
     @Test
     fun chapterReturnsChapterForOwner() {
         val mangaId = createLibraryManga("Manga")
@@ -85,7 +82,7 @@ class ChapterQueryTest : GraphQLTest() {
                 }
                 """.trimIndent(),
                 mapOf("id" to chapterId),
-                user = user2,
+                user = createNsfwUser("chapterother"),
             )
 
         response.assertNoErrors()
@@ -155,7 +152,7 @@ class ChapterQueryTest : GraphQLTest() {
                 }
                 """.trimIndent(),
                 mapOf("mangaId" to mangaId),
-                user = user2,
+                user = createNsfwUser("chapterother"),
             )
 
         response.assertNoErrors()

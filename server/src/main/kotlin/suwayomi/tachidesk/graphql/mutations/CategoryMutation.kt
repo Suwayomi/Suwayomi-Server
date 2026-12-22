@@ -27,6 +27,7 @@ import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.graphql.types.MetaInput
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.CategoryManga
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.lang.isEmpty
 import suwayomi.tachidesk.manga.model.dataclass.IncludeOrExclude
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
@@ -527,7 +528,7 @@ class CategoryMutation {
                                 otherColumn = { CategoryMangaTable.manga },
                                 additionalConstraint = { CategoryMangaTable.user eq userId },
                             ).selectAll()
-                            .where { CategoryMangaTable.category eq categoryId }
+                            .where { (CategoryMangaTable.category eq categoryId) and ExtensionVisibility.mangaOp(userId) }
                             .map { MangaType(it) }
                     }
 
@@ -579,6 +580,7 @@ class CategoryMutation {
         ids: List<Int>,
         patch: UpdateMangaCategoriesPatch,
     ) {
+        ExtensionVisibility.requireManga(userId, ids)
         val removeFromCategoryIds = patch.removeFromCategories.orEmpty()
         val addToCategoryIds = patch.addToCategories.orEmpty()
         transaction {

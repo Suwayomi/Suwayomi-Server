@@ -27,6 +27,7 @@ import suwayomi.tachidesk.graphql.types.MangaNodeList
 import suwayomi.tachidesk.graphql.types.MangaNodeList.Companion.toNodeList
 import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.manga.impl.Category
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
@@ -42,13 +43,14 @@ class MangaDataLoader : KotlinDataLoader<Int, MangaType> {
         DataLoaderFactory.newDataLoader { ids ->
             future {
                 val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
+                val visibleOp = ExtensionVisibility.mangaOp(userId)
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val manga =
                         MangaTable
                             .getWithUserData(userId)
                             .selectAll()
-                            .where { MangaTable.id inIds ids }
+                            .where { (MangaTable.id inIds ids) and visibleOp }
                             .map { MangaType(it) }
                             .associateBy { it.id }
                     ids.map { manga[it] }
@@ -64,6 +66,7 @@ class MangaForCategoryDataLoader : KotlinDataLoader<Int, MangaNodeList> {
         DataLoaderFactory.newDataLoader<Int, MangaNodeList> { ids ->
             future {
                 val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
+                val visibleOp = ExtensionVisibility.mangaOp(userId)
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val defaultCategoryId = Category.getDefaultCategoryId(userId)!!
@@ -79,6 +82,7 @@ class MangaForCategoryDataLoader : KotlinDataLoader<Int, MangaNodeList> {
                                 ).selectAll()
                                 .where { MangaUserTable.inLibrary eq true }
                                 .andWhere { CategoryMangaTable.manga.isNull() }
+                                .andWhere { visibleOp }
                                 .map { MangaType(it) }
                                 .let {
                                     mapOf(defaultCategoryId to it)
@@ -89,7 +93,7 @@ class MangaForCategoryDataLoader : KotlinDataLoader<Int, MangaNodeList> {
                             CategoryMangaTable
                                 .innerJoin(MangaTable.getWithUserData(userId))
                                 .selectAll()
-                                .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) }
+                                .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) and visibleOp }
                                 .map { Pair(it[CategoryMangaTable.category].value, MangaType(it)) }
                                 .groupBy { it.first }
                                 .mapValues { it.value.map { pair -> pair.second } }
@@ -107,6 +111,7 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
         DataLoaderFactory.newDataLoader { ids ->
             future {
                 val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
+                val visibleOp = ExtensionVisibility.mangaOp(userId)
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val defaultCategoryId = Category.getDefaultCategoryId(userId)!!
@@ -123,6 +128,7 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
                                 ).select(count)
                                 .where { MangaUserTable.inLibrary eq true }
                                 .andWhere { CategoryMangaTable.manga.isNull() }
+                                .andWhere { visibleOp }
                                 .let { mapOf(defaultCategoryId to it.single()[count].toInt()) }
                         } else {
                             emptyMap()
@@ -130,7 +136,7 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
                             CategoryMangaTable
                                 .innerJoin(MangaTable.getWithUserData(userId))
                                 .select(CategoryMangaTable.category, count)
-                                .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) }
+                                .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) and visibleOp }
                                 .groupBy(CategoryMangaTable.category)
                                 .associate { it[CategoryMangaTable.category].value to it[count].toInt() }
 

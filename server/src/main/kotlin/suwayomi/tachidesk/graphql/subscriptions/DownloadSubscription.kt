@@ -9,19 +9,24 @@ package suwayomi.tachidesk.graphql.subscriptions
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
+import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.DownloadStatus
 import suwayomi.tachidesk.graphql.types.DownloadUpdates
 import suwayomi.tachidesk.manga.impl.download.DownloadManager
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 
 class DownloadSubscription {
     @GraphQLDeprecated("Replaced with downloadStatusChanged", ReplaceWith("downloadStatusChanged(input)"))
     @RequireAuth
-    fun downloadChanged(): Flow<DownloadStatus> =
+    fun downloadChanged(
+        @GraphQLIgnore
+        userId: Int,
+    ): Flow<DownloadStatus> =
         DownloadManager.status.map { downloadStatus ->
-            DownloadStatus(downloadStatus)
+            DownloadStatus(downloadStatus, ExtensionVisibility.visibleMangaIds(userId, downloadStatus.queue.map { it.mangaId }))
         }
 
     data class DownloadChangedInput(
@@ -37,8 +42,15 @@ class DownloadSubscription {
     )
 
     @RequireAuth
-    fun downloadStatusChanged(input: DownloadChangedInput): Flow<DownloadUpdates> =
+    fun downloadStatusChanged(
+        @GraphQLIgnore
+        userId: Int,
+        input: DownloadChangedInput,
+    ): Flow<DownloadUpdates> =
         DownloadManager.updates.map { downloadUpdates ->
-            DownloadUpdates(downloadUpdates)
+            val mangaIds =
+                downloadUpdates.updates.map { it.downloadQueueItem.mangaId } +
+                    downloadUpdates.initial.orEmpty().map { it.mangaId }
+            DownloadUpdates(downloadUpdates, ExtensionVisibility.visibleMangaIds(userId, mangaIds))
         }
 }

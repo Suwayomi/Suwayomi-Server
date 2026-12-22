@@ -12,9 +12,10 @@ import suwayomi.tachidesk.manga.impl.update.CategoryUpdateJob
 import suwayomi.tachidesk.manga.impl.update.CategoryUpdateStatus
 import suwayomi.tachidesk.manga.impl.update.JobStatus
 import suwayomi.tachidesk.manga.impl.update.UpdateJob
-import suwayomi.tachidesk.manga.impl.update.UpdateStatus
-import suwayomi.tachidesk.manga.impl.update.UpdateUpdates
+import suwayomi.tachidesk.manga.model.dataclass.MangaDataClass
 import java.util.concurrent.CompletableFuture
+import suwayomi.tachidesk.manga.impl.update.UpdateStatus as UpdateStatusModel
+import suwayomi.tachidesk.manga.impl.update.UpdateUpdates as UpdateUpdatesModel
 
 private val jobStatusToMangaIdsToCacheClearedStatus = mutableMapOf<JobStatus, MutableMap<Int, Boolean>>()
 
@@ -28,32 +29,39 @@ class UpdateStatus(
     val failedJobs: UpdateStatusType,
     val skippedJobs: UpdateStatusType,
 ) {
-    constructor(status: UpdateStatus) : this(
+    constructor(
+        status: UpdateStatusModel,
+        visibleMangaIds: Set<Int>,
+    ) : this(
         isRunning = status.running,
         skippedCategories = UpdateStatusCategoryType(status.categoryStatusMap[CategoryUpdateStatus.SKIPPED]?.map { it.id }.orEmpty()),
         updatingCategories = UpdateStatusCategoryType(status.categoryStatusMap[CategoryUpdateStatus.UPDATING]?.map { it.id }.orEmpty()),
-        pendingJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.PENDING]?.map { it.id }.orEmpty()),
-        runningJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.RUNNING]?.map { it.id }.orEmpty()),
+        pendingJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.PENDING].visibleIds(visibleMangaIds)),
+        runningJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.RUNNING].visibleIds(visibleMangaIds)),
         completeJobs =
             UpdateStatusType(
-                status.mangaStatusMap[JobStatus.COMPLETE]
-                    ?.map {
-                        it.id
-                    }.orEmpty(),
+                status.mangaStatusMap[JobStatus.COMPLETE].visibleIds(visibleMangaIds),
                 JobStatus.COMPLETE,
                 status.running,
                 true,
             ),
         failedJobs =
             UpdateStatusType(
-                status.mangaStatusMap[JobStatus.FAILED]?.map { it.id }.orEmpty(),
+                status.mangaStatusMap[JobStatus.FAILED].visibleIds(visibleMangaIds),
                 JobStatus.FAILED,
                 status.running,
                 true,
             ),
-        skippedJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.SKIPPED]?.map { it.id }.orEmpty()),
+        skippedJobs = UpdateStatusType(status.mangaStatusMap[JobStatus.SKIPPED].visibleIds(visibleMangaIds)),
     )
 }
+
+private fun List<MangaDataClass>?.visibleIds(visibleMangaIds: Set<Int>): List<Int> =
+    this?.map { it.id }.orEmpty().filter { it in visibleMangaIds }
+
+fun UpdateStatusModel.mangaIds(): List<Int> = mangaStatusMap.values.flatten().map { it.id }
+
+fun UpdateUpdatesModel.mangaIds(): List<Int> = (mangaUpdates + initial?.mangaUpdates.orEmpty()).map { it.manga.id }
 
 class UpdateStatusType(
     @get:GraphQLIgnore
@@ -106,9 +114,12 @@ class LibraryUpdateStatus(
     val mangaUpdates: List<MangaUpdateType>,
     val jobsInfo: UpdaterJobsInfoType,
 ) {
-    constructor(updates: UpdateUpdates) : this(
+    constructor(
+        updates: UpdateUpdatesModel,
+        visibleMangaIds: Set<Int>,
+    ) : this(
         categoryUpdates = updates.categoryUpdates.map(::CategoryUpdateType),
-        mangaUpdates = updates.mangaUpdates.map(::MangaUpdateType),
+        mangaUpdates = updates.mangaUpdates.filter { it.manga.id in visibleMangaIds }.map(::MangaUpdateType),
         jobsInfo =
             UpdaterJobsInfoType(
                 isRunning = updates.isRunning,
@@ -195,10 +206,13 @@ data class UpdaterUpdates(
     )
     val omittedUpdates: Boolean = false,
 ) {
-    constructor(updates: UpdateUpdates) : this(
+    constructor(
+        updates: UpdateUpdatesModel,
+        visibleMangaIds: Set<Int>,
+    ) : this(
         categoryUpdates = updates.categoryUpdates.map(::CategoryUpdateType),
-        mangaUpdates = updates.mangaUpdates.map(::MangaUpdateType),
-        initial = updates.initial?.let { LibraryUpdateStatus(updates.initial) },
+        mangaUpdates = updates.mangaUpdates.filter { it.manga.id in visibleMangaIds }.map(::MangaUpdateType),
+        initial = updates.initial?.let { LibraryUpdateStatus(updates.initial, visibleMangaIds) },
         jobsInfo =
             UpdaterJobsInfoType(
                 isRunning = updates.isRunning,

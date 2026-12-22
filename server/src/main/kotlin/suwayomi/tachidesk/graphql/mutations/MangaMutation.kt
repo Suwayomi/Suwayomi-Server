@@ -25,6 +25,7 @@ import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.graphql.types.MetaInput
 import suwayomi.tachidesk.manga.impl.Library
 import suwayomi.tachidesk.manga.impl.Manga
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaMetaTable
@@ -77,6 +78,7 @@ class MangaMutation {
         ids: List<Int>,
         patch: UpdateMangaPatch,
     ) {
+        ExtensionVisibility.requireManga(userId, ids)
         transaction {
             if (patch.inLibrary != null) {
                 val now = Instant.now().epochSecond
@@ -187,6 +189,7 @@ class MangaMutation {
         val (clientMutationId, id) = input
 
         return future {
+            ExtensionVisibility.requireManga(userId, listOf(id))
             Manga.updateMangaAndChapters(id, updateChapters = false)
 
             val manga =
@@ -226,6 +229,7 @@ class MangaMutation {
         val (clientMutationId, id, fetchManga, fetchChapters) = input
 
         return future {
+            ExtensionVisibility.requireManga(userId, listOf(id))
             val error =
                 try {
                     Manga.updateMangaAndChapters(
@@ -290,6 +294,7 @@ class MangaMutation {
     ): SetMangaMetaPayload? {
         val (clientMutationId, meta) = input
 
+        ExtensionVisibility.requireManga(userId, listOf(meta.mangaId))
         Manga.modifyMangaMeta(userId, meta.mangaId, meta.key, meta.value)
 
         return SetMangaMetaPayload(clientMutationId, meta)
@@ -315,6 +320,7 @@ class MangaMutation {
     ): DeleteMangaMetaPayload? {
         val (clientMutationId, mangaId, key) = input
 
+        ExtensionVisibility.requireManga(userId, listOf(mangaId))
         val (meta, manga) =
             transaction {
                 val meta =
@@ -385,6 +391,7 @@ class MangaMutation {
                 }.groupBy({ it.first }, { it.second })
                 .mapValues { (_, maps) -> maps.reduce { acc, map -> acc + map } }
 
+        ExtensionVisibility.requireManga(userId, metaByMangaId.keys)
         Manga.modifyMangasMetas(userId, metaByMangaId)
 
         val allMangaIds = metaByMangaId.keys
@@ -444,6 +451,8 @@ class MangaMutation {
                 "Either 'keys' or 'prefixes' must be provided for each item"
             }
         }
+
+        ExtensionVisibility.requireManga(userId, items.flatMap { it.mangaIds })
 
         val (allDeletedMetas, allMangaIds) =
             transaction {

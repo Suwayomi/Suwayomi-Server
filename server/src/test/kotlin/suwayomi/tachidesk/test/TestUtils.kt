@@ -22,6 +22,7 @@ import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.slf4j.Logger
+import suwayomi.tachidesk.global.model.table.UserPermissionsTable
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.util.lang.EMPTY
 import suwayomi.tachidesk.manga.model.table.CategoryTable
@@ -29,6 +30,7 @@ import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.server.user.UserPermission
 
 fun setLoggingEnabled(enabled: Boolean = true) {
     val logger = ((KotlinLogging.logger(Logger.ROOT_LOGGER_NAME) as DelegatingKLogger<*>).underlyingLogger as ch.qos.logback.classic.Logger)
@@ -94,6 +96,15 @@ fun createChapters(
             this[ChapterUserTable.chapter] = it
             this[ChapterUserTable.user] = 1
             this[ChapterUserTable.isRead] = read
+        }
+    }
+}
+
+fun grantNsfwAccess(userId: Int) {
+    transaction {
+        UserPermissionsTable.insert {
+            it[UserPermissionsTable.user] = userId
+            it[UserPermissionsTable.permission] = UserPermission.ACCESS_NSFW.name
         }
     }
 }

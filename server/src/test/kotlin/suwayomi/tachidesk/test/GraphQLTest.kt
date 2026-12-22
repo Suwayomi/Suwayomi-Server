@@ -17,16 +17,21 @@ import graphql.execution.DataFetcherExceptionHandler
 import graphql.execution.DataFetcherExceptionHandlerResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.impl.util.Bcrypt
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.global.model.table.UserPermissionsTable
 import suwayomi.tachidesk.graphql.server.GraphQLSchemaProvider
 import suwayomi.tachidesk.graphql.server.TachideskDataLoaderRegistryFactory
 import suwayomi.tachidesk.graphql.server.toGraphQLContext
 import suwayomi.tachidesk.server.JavalinSetup
 import suwayomi.tachidesk.server.JavalinSetup.future
+import suwayomi.tachidesk.server.user.UserPermission
 import suwayomi.tachidesk.server.user.UserType
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -40,6 +45,8 @@ import kotlin.test.assertTrue
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class GraphQLTest : ApplicationTest() {
+    private val nsfwUserIds = mutableListOf<Int>()
+
     companion object {
         private val logger = KotlinLogging.logger {}
 
@@ -93,6 +100,25 @@ abstract class GraphQLTest : ApplicationTest() {
                     it[UserAccountTable.password] = Bcrypt.encryptPassword("password")
                 }.value
         }
+
+    protected fun createNsfwUser(
+        username: String,
+        permissions: List<UserPermission> = listOf(UserPermission.ACCESS_NSFW),
+    ): UserType.User {
+        val userId = createTestUser(username)
+        grantNsfwAccess(userId)
+        nsfwUserIds += userId
+        return UserType.User(userId, permissions)
+    }
+
+    @AfterEach
+    internal fun deleteNsfwUsers() {
+        transaction {
+            UserPermissionsTable.deleteWhere { UserPermissionsTable.user inList nsfwUserIds }
+            UserAccountTable.deleteWhere { UserAccountTable.id inList nsfwUserIds }
+        }
+        nsfwUserIds.clear()
+    }
 
     /**
      * Execute a single GraphQL query or mutation.

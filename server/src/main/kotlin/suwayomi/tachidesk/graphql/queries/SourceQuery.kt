@@ -49,7 +49,6 @@ import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.server.JavalinSetup.future
-import suwayomi.tachidesk.server.user.UserPermission
 import java.util.concurrent.CompletableFuture
 
 class SourceQuery {
@@ -57,15 +56,7 @@ class SourceQuery {
     fun source(
         dataFetchingEnvironment: DataFetchingEnvironment,
         id: Long,
-        @GraphQLIgnore
-        permissions: List<UserPermission>,
-    ): CompletableFuture<SourceType> =
-        dataFetchingEnvironment.getValueFromDataLoader<Long, SourceType>("SourceDataLoader", id).thenApply { source ->
-            // if (source != null && source.contentWarning >= ContentWarning.MIXED && !permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
-            //     throw ForbiddenException()
-            // }
-            source
-        }
+    ): CompletableFuture<SourceType> = dataFetchingEnvironment.getValueFromDataLoader<Long, SourceType>("SourceDataLoader", id)
 
     enum class SourceOrderBy(
         override val column: Column<*>,
@@ -154,8 +145,6 @@ class SourceQuery {
     @RequireAuth
     fun sources(
         @GraphQLIgnore
-        permissions: List<UserPermission>,
-        @GraphQLIgnore
         userId: Int,
         dataFetchingEnvironment: DataFetchingEnvironment,
         condition: SourceCondition? = null,
@@ -185,11 +174,6 @@ class SourceQuery {
 
                     res.applyOps(null, condition, filter)
                     res.andWhere { visibleOp }
-
-                    // hide NSFW sources from users without the NSFW permission
-                    // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
-                    //     res.andWhere { SourceTable.contentWarning less ContentWarning.MIXED.ordinal }
-                    // }
 
                     val baseSort = listOf(SourceOrder(SourceOrderBy.ID, SortOrder.ASC))
                     val deprecatedSort = listOfNotNull(orderBy?.let { SourceOrder(orderBy, orderByType) })

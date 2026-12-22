@@ -27,7 +27,6 @@ import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
 import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
-import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.dataclass.toGenreList
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
@@ -47,7 +46,6 @@ import suwayomi.tachidesk.opds.dto.PrimaryFilterType
 import suwayomi.tachidesk.opds.util.OpdsStringUtil.formatSourceName
 import suwayomi.tachidesk.server.settings.userConfig
 import suwayomi.tachidesk.server.settings.value
-import suwayomi.tachidesk.server.user.ForbiddenException
 
 /**
  * Applies dynamic filters based on the current user configuration and cross-filters.
@@ -61,6 +59,7 @@ fun Query.applyOpdsMangaFilter(
     criteria: OpdsMangaFilter,
     excludeField: String? = null,
 ) {
+    andWhere { ExtensionVisibility.mangaOp(userId) }
     if (excludeField != "source_id") {
         criteria.sourceId?.let { andWhere { MangaTable.sourceReference eq it } }
     }
@@ -212,7 +211,7 @@ object MangaRepository {
                         criteria.sourceId?.let {
                             SourceTable
                                 .select(SourceTable.name, SourceTable.lang)
-                                .where { SourceTable.id eq it }
+                                .where { (SourceTable.id eq it) and ExtensionVisibility.sourceRatingOp(userId) }
                                 .firstOrNull()
                                 ?.let { formatSourceName(it[SourceTable.name], it[SourceTable.lang]) }
                         }
@@ -270,7 +269,6 @@ object MangaRepository {
      * @param sourceId The ID of the source.
      * @param pageNum The page number for pagination.
      * @param sort The sorting parameter ('popular' or 'latest').
-     * @param includeNsfw Whether the user may fetch NSFW sources.
      * @return A pair containing the list of [OpdsMangaAcqEntry] and a boolean indicating if there's a next page.
      */
     suspend fun getMangaBySource(
@@ -278,25 +276,7 @@ object MangaRepository {
         sourceId: Long,
         pageNum: Int,
         sort: String,
-        includeNsfw: Boolean,
     ): Pair<List<OpdsMangaAcqEntry>, Boolean> {
-        // block fetching NSFW sources for users without the NSFW permission
-        if (!includeNsfw) {
-            val isSourceNsfw =
-                transaction {
-                    SourceTable
-                        .select(SourceTable.contentWarning)
-                        .where { (SourceTable.id eq sourceId) and ExtensionVisibility.sourceOp(userId) }
-                        .firstOrNull()
-                        ?.let { it[SourceTable.contentWarning] >= ContentWarning.MIXED.ordinal }
-                        ?: false
-                }
-
-            if (isSourceNsfw) {
-                throw ForbiddenException()
-            }
-        }
-
         val source = if (ExtensionVisibility.canSeeSource(userId, sourceId)) GetSource.getSourceOrStub(sourceId) else StubSource(sourceId)
         val mangasPage: MangasPage =
             if (sort == "latest" && source.supportsLatest) {
@@ -336,6 +316,7 @@ object MangaRepository {
         transaction {
             val conditions = mutableListOf<Op<Boolean>>()
             conditions += (MangaUserTable.inLibrary eq true)
+            conditions += ExtensionVisibility.mangaOp(userId)
 
             criteria.query?.takeIf { it.isNotBlank() }?.let { q ->
                 val lowerQ = q.lowercase()
@@ -380,12 +361,14 @@ object MangaRepository {
      * @param mangaId The ID of the manga.
      * @return An [OpdsMangaDetails] object or null if not found.
      */
-    fun getMangaDetails(mangaId: Int): OpdsMangaDetails? =
+    fun getMangaDetails(
+        userId: Int,
+        mangaId: Int,
+    ): OpdsMangaDetails? =
         transaction {
-            val chapterCount = ChapterTable.select(ChapterTable.id).where { ChapterTable.manga eq mangaId }.count()
             MangaTable
                 .select(MangaTable.id, MangaTable.title, MangaTable.thumbnail_url, MangaTable.author)
-                .where { MangaTable.id eq mangaId }
+                .where { (MangaTable.id eq mangaId) and ExtensionVisibility.mangaOp(userId) }
                 .firstOrNull()
                 ?.let {
                     OpdsMangaDetails(
@@ -393,7 +376,7 @@ object MangaRepository {
                         title = it[MangaTable.title],
                         thumbnailUrl = it[MangaTable.thumbnail_url],
                         author = it[MangaTable.author],
-                        totalChapters = chapterCount,
+                        totalChapters = ChapterTable.select(ChapterTable.id).where { ChapterTable.manga eq mangaId }.count(),
                     )
                 }
         }

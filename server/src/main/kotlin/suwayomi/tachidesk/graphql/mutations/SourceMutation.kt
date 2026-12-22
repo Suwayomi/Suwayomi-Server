@@ -33,7 +33,6 @@ import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
 import suwayomi.tachidesk.manga.impl.Source
 import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
-import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.SourceMetaTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
@@ -292,27 +291,11 @@ class SourceMutation {
     fun fetchSourceManga(
         @GraphQLIgnore
         userId: Int,
-        @GraphQLIgnore
-        permissions: List<UserPermission>,
         input: FetchSourceMangaInput,
     ): CompletableFuture<FetchSourceMangaPayload?> {
         val (clientMutationId, sourceId, type, page, query, filters) = input
 
         return future {
-            val isSourceNsfw =
-                transaction {
-                    SourceTable
-                        .selectAll()
-                        .where { SourceTable.id eq sourceId }
-                        .firstOrNull()
-                        ?.let { it[SourceTable.contentWarning] >= ContentWarning.MIXED.ordinal }
-                        ?: false
-                }
-
-            // if (isSourceNsfw && !permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
-            //     throw ForbiddenException()
-            // }
-
             val source = sourceId.takeIf { ExtensionVisibility.canSeeSource(userId, it) }?.let { GetSource.getSourceOrNull(it) }!!
             val mangasPage =
                 when (type) {

@@ -1,5 +1,6 @@
 package suwayomi.tachidesk.server.user
 
+import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -13,6 +14,8 @@ enum class UserPermission {
     UNINSTALL_EXTENSIONS,
     VIEW_PRIVATE_EXTENSIONS,
     DOWNLOAD_CHAPTERS,
+
+    @GraphQLDescription("Allows access to sources rated Mixed or Adult")
     ACCESS_NSFW,
     MANAGE_SETTINGS,
     MANAGE_USERS,
@@ -28,7 +31,7 @@ enum class UserPermission {
                 INSTALL_EXTERNAL_EXTENSIONS,
                 UNINSTALL_EXTENSIONS,
                 DOWNLOAD_CHAPTERS,
-                // ACCESS_NSFW,
+                ACCESS_NSFW,
             )
     }
 }

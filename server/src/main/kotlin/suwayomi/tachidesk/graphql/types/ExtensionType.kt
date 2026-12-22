@@ -127,7 +127,11 @@ class ExtensionType(
             extensions: List<ExtensionType>,
         ): List<ExtensionType?> {
             if (extensions.isEmpty()) return emptyList()
-            if (hasPermission(userId, UserPermission.VIEW_PRIVATE_EXTENSIONS)) return extensions
+            val restricted = !hasPermission(userId, UserPermission.ACCESS_NSFW)
+            val rated = { type: ExtensionType -> !restricted || type.contentWarning < ContentWarning.MIXED }
+            if (hasPermission(userId, UserPermission.VIEW_PRIVATE_EXTENSIONS)) {
+                return extensions.map { type -> if (rated(type)) type else null }
+            }
             val held =
                 transaction {
                     (ExtensionTable innerJoin ExtensionUserTable)
@@ -138,6 +142,7 @@ class ExtensionType(
                 }
             return extensions.map { type ->
                 when {
+                    !rated(type) -> null
                     !type.isPrivate || type.pkgName in held -> type
                     hasStoreListing(type) -> type.masked()
                     else -> null

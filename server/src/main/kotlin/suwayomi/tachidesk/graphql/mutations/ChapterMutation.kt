@@ -25,6 +25,7 @@ import suwayomi.tachidesk.graphql.types.SyncConflictInfoType
 import suwayomi.tachidesk.manga.impl.Chapter
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.chapter.getChapterDownloadReadyById
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.model.table.ChapterMetaTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
@@ -74,6 +75,8 @@ class ChapterMutation {
         ids: List<Int>,
         patch: UpdateChapterPatch,
     ) {
+        ExtensionVisibility.requireChapters(userId, ids)
+
         if (ids.isEmpty()) {
             return
         }
@@ -192,6 +195,8 @@ class ChapterMutation {
     ): CompletableFuture<FetchChaptersPayload?> {
         val (clientMutationId, mangaId) = input
 
+        ExtensionVisibility.requireManga(userId, listOf(mangaId))
+
         return future {
             Manga.updateMangaAndChapters(mangaId, updateManga = false)
 
@@ -230,6 +235,8 @@ class ChapterMutation {
     ): SetChapterMetaPayload? {
         val (clientMutationId, meta) = input
 
+        ExtensionVisibility.requireChapters(userId, listOf(meta.chapterId))
+
         Chapter.modifyChapterMeta(userId, meta.chapterId, meta.key, meta.value)
 
         return SetChapterMetaPayload(clientMutationId, meta)
@@ -254,6 +261,8 @@ class ChapterMutation {
         input: DeleteChapterMetaInput,
     ): DeleteChapterMetaPayload? {
         val (clientMutationId, chapterId, key) = input
+
+        ExtensionVisibility.requireChapters(userId, listOf(chapterId))
 
         val (meta, chapter) =
             transaction {
@@ -325,6 +334,8 @@ class ChapterMutation {
                 }.groupBy({ it.first }, { it.second })
                 .mapValues { (_, maps) -> maps.reduce { acc, map -> acc + map } }
 
+        ExtensionVisibility.requireChapters(userId, metaByChapterId.keys)
+
         Chapter.modifyChaptersMetas(userId, metaByChapterId)
 
         val allChapterIds = metaByChapterId.keys
@@ -384,6 +395,8 @@ class ChapterMutation {
                 "Either 'keys' or 'prefixes' must be provided for each item"
             }
         }
+
+        ExtensionVisibility.requireChapters(userId, items.flatMap { it.chapterIds })
 
         val (allDeletedMetas, allChapterIds) =
             transaction {
@@ -463,6 +476,8 @@ class ChapterMutation {
     ): CompletableFuture<FetchChapterPagesPayload?> {
         val (clientMutationId, chapterId) = input
         val paramsMap = input.toParams()
+
+        ExtensionVisibility.requireChapters(userId, listOf(chapterId))
 
         return future {
             var chapter = getChapterDownloadReadyById(userId, chapterId)

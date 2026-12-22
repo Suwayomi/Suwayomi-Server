@@ -19,6 +19,7 @@ import suwayomi.tachidesk.graphql.types.ExtensionType
 import suwayomi.tachidesk.manga.impl.extension.Extension
 import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.extension.ExtensionsList
+import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionStoreTable
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.server.JavalinSetup.future
@@ -81,9 +82,13 @@ class ExtensionMutation {
                 extensions to visible
             }
 
+        if (!hasPermission(userId, UserPermission.ACCESS_NSFW) && extensions.any { it.contentWarning >= ContentWarning.MIXED }) {
+            throw ForbiddenException()
+        }
+
         if (patch.update == true) {
             extensions.filter { it.pkgName in visible && it.hasUpdate }.forEach {
-                Extension.updateExtension(it.pkgName)
+                Extension.updateExtension(it.pkgName, userId)
             }
         }
 
@@ -191,8 +196,6 @@ class ExtensionMutation {
     @RequireAuth
     fun fetchExtensions(
         @GraphQLIgnore
-        permissions: List<UserPermission>,
-        @GraphQLIgnore
         userId: Int,
         input: FetchExtensionsInput,
     ): CompletableFuture<FetchExtensionsPayload?> {
@@ -207,11 +210,6 @@ class ExtensionMutation {
                         ExtensionTable
                             .selectAll()
                             .where { ExtensionTable.name neq LocalSource.EXTENSION_NAME }
-
-                    // hide NSFW extensions from users without the NSFW permission
-                    // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
-                    //     query.andWhere { ExtensionTable.contentWarning less ContentWarning.MIXED.ordinal }
-                    // }
 
                     query.toList()
                 }.let { ExtensionType.visibleTo(userId, it.map { ExtensionType(it) }).filterNotNull() }

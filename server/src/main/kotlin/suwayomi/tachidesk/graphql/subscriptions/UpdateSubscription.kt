@@ -9,11 +9,14 @@ package suwayomi.tachidesk.graphql.subscriptions
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
+import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.UpdateStatus
 import suwayomi.tachidesk.graphql.types.UpdaterUpdates
+import suwayomi.tachidesk.graphql.types.mangaIds
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.manga.impl.update.UpdateUpdates
 import uy.kohesive.injekt.injectLazy
@@ -23,9 +26,15 @@ class UpdateSubscription {
 
     @GraphQLDeprecated("Replaced with updates", ReplaceWith("updates(input)"))
     @RequireAuth
-    fun updateStatusChanged(): Flow<UpdateStatus> =
+    fun updateStatusChanged(
+        @GraphQLIgnore
+        userId: Int,
+    ): Flow<UpdateStatus> =
         updater.status.map { updateStatus ->
-            UpdateStatus(updateStatus)
+            UpdateStatus(
+                updateStatus,
+                ExtensionVisibility.visibleMangaIds(userId, updateStatus.mangaIds()),
+            )
         }
 
     data class LibraryUpdateStatusChangedInput(
@@ -41,7 +50,11 @@ class UpdateSubscription {
     )
 
     @RequireAuth
-    fun libraryUpdateStatusChanged(input: LibraryUpdateStatusChangedInput): Flow<UpdaterUpdates> =
+    fun libraryUpdateStatusChanged(
+        @GraphQLIgnore
+        userId: Int,
+        input: LibraryUpdateStatusChangedInput,
+    ): Flow<UpdaterUpdates> =
         updater.updates.map { updates ->
             UpdaterUpdates(
                 UpdateUpdates(
@@ -54,6 +67,7 @@ class UpdateSubscription {
                     updates.skippedMangasCount,
                     updates.initial,
                 ),
+                ExtensionVisibility.visibleMangaIds(userId, updates.mangaIds()),
             )
         }
 }

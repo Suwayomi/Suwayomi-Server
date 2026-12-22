@@ -79,12 +79,14 @@ class ExtensionCountForExtensionStore : KotlinDataLoader<String, Int> {
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val count = ExtensionTable.id.count()
+                    val ratingOp = ExtensionVisibility.ratingOp(userId)
                     val countByIndexUrl =
                         ExtensionTable
                             .select(ExtensionTable.storeIndexUrl, count)
                             .where {
                                 (ExtensionTable.storeIndexUrl inList ids) and
-                                    (ExtensionVisibility.extensionOp(userId) or ExtensionType.hasStoreListingOp())
+                                    (ExtensionVisibility.extensionOp(userId) or ExtensionType.hasStoreListingOp()) and
+                                    ratingOp
                             }.groupBy(ExtensionTable.storeIndexUrl)
                             .associate { it[ExtensionTable.storeIndexUrl] to it[count].toInt() }
                     ids.map { countByIndexUrl[it] ?: 0 }

@@ -13,6 +13,7 @@ import suwayomi.tachidesk.graphql.types.KoSyncConnectPayload
 import suwayomi.tachidesk.graphql.types.KoSyncStatusPayload
 import suwayomi.tachidesk.graphql.types.LogoutKoSyncAccountPayload
 import suwayomi.tachidesk.graphql.types.SyncConflictInfoType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
@@ -80,6 +81,7 @@ class KoreaderSyncMutation {
         input: PushKoSyncProgressInput,
     ): CompletableFuture<PushKoSyncProgressPayload?> =
         future {
+            ExtensionVisibility.requireChapters(userId, listOf(input.chapterId))
             KoreaderSyncService.pushProgress(userId, input.chapterId)
 
             val chapter =
@@ -117,6 +119,7 @@ class KoreaderSyncMutation {
         input: PullKoSyncProgressInput,
     ): CompletableFuture<PullKoSyncProgressPayload?> =
         future {
+            ExtensionVisibility.requireChapters(userId, listOf(input.chapterId))
             val syncResult = KoreaderSyncService.checkAndPullProgress(userId, input.chapterId)
             var syncConflictInfo: SyncConflictInfoType? = null
 

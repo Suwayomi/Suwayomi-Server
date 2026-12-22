@@ -11,7 +11,6 @@ import suwayomi.tachidesk.manga.model.table.MangaMetaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.server.user.UserPermission
-import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
 import suwayomi.tachidesk.test.clearTables
 import suwayomi.tachidesk.test.createLibraryManga
@@ -68,8 +67,8 @@ class MangaMutationTest : GraphQLTest() {
     @Test
     fun updateMangaInLibraryDoesNotAffectOtherUsers() {
         val mangaId = createLibraryManga("Manga")
-        val userId2 = createTestUser("isolationuser")
-        val user2 = UserType.User(userId2, listOf(UserPermission.DOWNLOAD_CHAPTERS))
+        val user2 = createNsfwUser("isolationuser", listOf(UserPermission.DOWNLOAD_CHAPTERS))
+        val userId2 = user2.id
 
         // user 2 adds the same manga to their own library
         graphql(
@@ -116,8 +115,8 @@ class MangaMutationTest : GraphQLTest() {
     fun updateMangasInLibraryDoesNotAffectOtherUsers() {
         val mangaId1 = createLibraryManga("Manga 1")
         val mangaId2 = createLibraryManga("Manga 2")
-        val userId2 = createTestUser("isolationuser2")
-        val user2 = UserType.User(userId2, listOf(UserPermission.DOWNLOAD_CHAPTERS))
+        val user2 = createNsfwUser("isolationuser2", listOf(UserPermission.DOWNLOAD_CHAPTERS))
+        val userId2 = user2.id
 
         // user 2 adds both mangas to their own library
         graphql(
