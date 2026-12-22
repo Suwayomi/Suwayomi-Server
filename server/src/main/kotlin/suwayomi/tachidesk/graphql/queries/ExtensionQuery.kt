@@ -12,12 +12,17 @@ import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import eu.kanade.tachiyomi.source.local.LocalSource
 import graphql.schema.DataFetchingEnvironment
+import org.jetbrains.exposed.v1.core.Case
 import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.booleanLiteral
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.directives.RequireAuth
@@ -45,6 +50,7 @@ import suwayomi.tachidesk.graphql.server.primitives.greaterNotUnique
 import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.ExtensionNodeList
 import suwayomi.tachidesk.graphql.types.ExtensionType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.server.user.UserPermission
@@ -128,12 +134,13 @@ class ExtensionQuery {
         val isInstalled: Boolean? = null,
         val hasUpdate: Boolean? = null,
         val isObsolete: Boolean? = null,
-    ) : HasGetOp<Any?> {
-        override fun getOp(value: Any?): Op<Boolean>? {
+    ) : HasGetOp<Int> {
+        override fun getOp(value: Int): Op<Boolean>? {
             val opAnd = OpAnd()
+            val (maskedInstalled, maskedHasUpdate, maskedApkName) = maskedExtensionExpressions(value)
             opAnd.eq(storeIndexUrl, ExtensionTable.storeIndexUrl)
             opAnd.eq(repo, ExtensionTable.storeIndexUrl)
-            opAnd.eq(apkName, ExtensionTable.apkName)
+            opAnd.eq(apkName, maskedApkName)
             opAnd.eq(iconUrl, ExtensionTable.iconUrl)
             opAnd.eq(apkUrl, ExtensionTable.apkUrl)
             opAnd.eq(jarUrl, ExtensionTable.jarUrl)
@@ -148,8 +155,8 @@ class ExtensionQuery {
                 ExtensionTable.contentWarning,
             )
             opAnd.eq(contentWarning?.ordinal, ExtensionTable.contentWarning)
-            opAnd.eq(isInstalled, ExtensionTable.isInstalled)
-            opAnd.eq(hasUpdate, ExtensionTable.hasUpdate)
+            opAnd.eq(isInstalled, maskedInstalled)
+            opAnd.eq(hasUpdate, maskedHasUpdate)
             opAnd.eq(isObsolete, ExtensionTable.isObsolete)
 
             return opAnd.op
@@ -181,12 +188,13 @@ class ExtensionQuery {
         override val and: List<ExtensionFilter>? = null,
         override val or: List<ExtensionFilter>? = null,
         override val not: ExtensionFilter? = null,
-    ) : Filter<ExtensionFilter, Any?> {
-        override fun getOpList(value: Any?): List<Op<Boolean>> =
-            listOfNotNull(
+    ) : Filter<ExtensionFilter, Int> {
+        override fun getOpList(value: Int): List<Op<Boolean>> {
+            val (maskedInstalled, maskedHasUpdate, maskedApkName) = maskedExtensionExpressions(value)
+            return listOfNotNull(
                 andFilterWithCompareString(ExtensionTable.storeIndexUrl, storeIndexUrl),
                 andFilterWithCompareString(ExtensionTable.storeIndexUrl, repo),
-                andFilterWithCompareString(ExtensionTable.apkName, apkName),
+                andFilterWithCompareString(maskedApkName, apkName),
                 andFilterWithCompareString(ExtensionTable.iconUrl, iconUrl),
                 andFilterWithCompareString(ExtensionTable.name, name),
                 andFilterWithCompareString(ExtensionTable.pkgName, pkgName),
@@ -197,16 +205,19 @@ class ExtensionQuery {
                 andFilterWithCompare(ExtensionTable.versionCode, versionCodeLong),
                 andFilterWithCompareString(ExtensionTable.lang, lang),
                 andFilterWithCompareEnum(ExtensionTable.contentWarning, contentWarning),
-                andFilterWithCompare(ExtensionTable.isInstalled, isInstalled),
-                andFilterWithCompare(ExtensionTable.hasUpdate, hasUpdate),
+                andFilterWithCompare(maskedInstalled, isInstalled),
+                andFilterWithCompare(maskedHasUpdate, hasUpdate),
                 andFilterWithCompare(ExtensionTable.isObsolete, isObsolete),
             )
+        }
     }
 
     @RequireAuth
     fun extensions(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
         dataFetchingEnvironment: DataFetchingEnvironment,
         condition: ExtensionCondition? = null,
         filter: ExtensionFilter? = null,
@@ -227,13 +238,15 @@ class ExtensionQuery {
         last: Int? = null,
         offset: Int? = null,
     ): ExtensionNodeList {
+        val visibleOp = ExtensionVisibility.extensionOp(userId)
         val queryResults =
             transaction {
                 val res = ExtensionTable.selectAll()
 
                 res.adjustWhere { ExtensionTable.name neq LocalSource.EXTENSION_NAME }
 
-                res.applyOps(null, condition, filter)
+                res.applyOps(userId, condition, filter)
+                res.andWhere { visibleOp or ExtensionType.hasStoreListingOp() }
 
                 // hide NSFW extensions from users without the NSFW permission
                 // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
@@ -267,7 +280,8 @@ class ExtensionQuery {
 
         val getAsCursor: (ExtensionType) -> Cursor = (order?.firstOrNull()?.by ?: ExtensionOrderBy.PKG_NAME)::asCursor
 
-        val resultsAsType = queryResults.results.map { ExtensionType(it) }
+        val resultsAsType =
+            ExtensionType.visibleTo(userId, queryResults.results.map { ExtensionType(it) }).filterNotNull()
 
         return ExtensionNodeList(
             resultsAsType,
@@ -299,4 +313,18 @@ class ExtensionQuery {
             totalCount = queryResults.total.toInt(),
         )
     }
+}
+
+private fun maskedExtensionExpressions(
+    userId: Int,
+): Triple<
+    ExpressionWithColumnType<Boolean>,
+    ExpressionWithColumnType<Boolean>,
+    ExpressionWithColumnType<String?>,
+> {
+    val visibleOp = ExtensionVisibility.extensionOp(userId)
+    val maskedInstalled = Case().When(visibleOp, ExtensionTable.isInstalled).Else(booleanLiteral(false))
+    val maskedHasUpdate = Case().When(visibleOp, ExtensionTable.hasUpdate).Else(booleanLiteral(false))
+    val maskedApkName = Case().When(visibleOp, ExtensionTable.apkName).Else(null, ExtensionTable.apkName.columnType)
+    return Triple(maskedInstalled, maskedHasUpdate, maskedApkName)
 }

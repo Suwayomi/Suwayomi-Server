@@ -470,7 +470,7 @@ data class StringListFilter(
 
 @Suppress("UNCHECKED_CAST", "FINAL_UPPER_BOUND")
 fun <T : String, S : T?> andFilterWithCompareString(
-    column: Column<S>,
+    column: ExpressionWithColumnType<S>,
     filter: StringFilter?,
 ): Op<Boolean>? {
     filter ?: return null

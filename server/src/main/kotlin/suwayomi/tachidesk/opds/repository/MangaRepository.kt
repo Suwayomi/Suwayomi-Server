@@ -24,7 +24,9 @@ import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
+import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.dataclass.toGenreList
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
@@ -284,7 +286,7 @@ object MangaRepository {
                 transaction {
                     SourceTable
                         .select(SourceTable.contentWarning)
-                        .where { SourceTable.id eq sourceId }
+                        .where { (SourceTable.id eq sourceId) and ExtensionVisibility.sourceOp(userId) }
                         .firstOrNull()
                         ?.let { it[SourceTable.contentWarning] >= ContentWarning.MIXED.ordinal }
                         ?: false
@@ -295,7 +297,7 @@ object MangaRepository {
             }
         }
 
-        val source = GetSource.getSourceOrStub(sourceId)
+        val source = if (ExtensionVisibility.canSeeSource(userId, sourceId)) GetSource.getSourceOrStub(sourceId) else StubSource(sourceId)
         val mangasPage: MangasPage =
             if (sort == "latest" && source.supportsLatest) {
                 source.getLatestUpdates(pageNum)
