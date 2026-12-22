@@ -351,6 +351,7 @@ class KcefWebViewProvider(
             url: String,
         ) {
             Log.d(TAG, "Navigate to $url")
+            CefCookieSync.flushAllFromCefAsync()
         }
 
         override fun onStatusMessage(
@@ -372,6 +373,7 @@ class KcefWebViewProvider(
             val isMain = frame.isMain // preserve, since it may not be valid in handler anymore
             Log.d(TAG, "Load end $url (is main frame? $isMain)")
             if (url == PRELOAD_PAGE) return
+            CefCookieSync.flushAllFromCefAsync()
 
             documentScripts.values.filter { it.type == ScriptType.DOCUMENT_END && it.matchesUrl(frame.url) }.forEach {
                 evaluateJavaScript(it.script, it.world)
@@ -869,6 +871,9 @@ class KcefWebViewProvider(
     ): Array<String> = throw RuntimeException("Stub!")
 
     override fun destroy() {
+        if (browser != null) {
+            CefCookieSync.flushAllFromCef(timeoutMs = 200L)
+        }
         browser?.dispose()
         browser = null
         kcefClient?.dispose()

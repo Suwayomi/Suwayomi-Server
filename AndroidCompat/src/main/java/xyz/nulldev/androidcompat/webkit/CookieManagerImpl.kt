@@ -37,11 +37,12 @@ class CookieManagerImpl : CookieManager() {
             if (url.startsWith("http")) {
                 URI(url)
             } else {
-                URI("http://$url")
+                URI("https://$url")
             }
 
         HttpCookie.parse(value).forEach {
             cookieHandler.cookieStore.add(uri, it)
+            CefCookieSync.setOrDeleteInCef(uri.toString(), it)
         }
     }
 
@@ -59,8 +60,9 @@ class CookieManagerImpl : CookieManager() {
             if (url.startsWith("http")) {
                 URI(url)
             } else {
-                URI("http://$url")
+                URI("https://$url")
             }
+        CefCookieSync.syncUrlFromCef(uri.toString(), cookieHandler.cookieStore)
         return cookieHandler.cookieStore
             .get(uri)
             .joinToString("; ") { "${it.name}=${it.value}" }
@@ -77,16 +79,20 @@ class CookieManagerImpl : CookieManager() {
     @Deprecated("Deprecated in Java")
     override fun removeAllCookie() {
         cookieHandler.cookieStore.removeAll()
+        CefCookieSync.deleteAllFromCef()
     }
 
     override fun removeAllCookies(callback: ValueCallback<Boolean>?) {
         val removedCookies = cookieHandler.cookieStore.removeAll()
+        CefCookieSync.deleteAllFromCef()
         callback?.onReceiveValue(removedCookies)
     }
 
     override fun hasCookies(): Boolean = cookieHandler.cookieStore.cookies.isNotEmpty()
 
-    override fun flush() {}
+    override fun flush() {
+        CefCookieSync.flushAllFromCef(cookieHandler.cookieStore)
+    }
 
     override fun allowFileSchemeCookiesImpl(): Boolean = allowFileSchemeCookies
 
