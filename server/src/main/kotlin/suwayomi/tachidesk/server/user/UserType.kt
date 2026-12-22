@@ -53,7 +53,7 @@ fun UserType.requireUserWithBasicFallback(ctx: Context): Int =
 
 suspend fun getUserFromToken(token: String?): UserType {
     if (serverConfig.authMode.value != AuthMode.UI_LOGIN) {
-        return UserType.Admin(1)
+        return UserType.Visitor
     }
 
     if (token.isNullOrBlank()) {

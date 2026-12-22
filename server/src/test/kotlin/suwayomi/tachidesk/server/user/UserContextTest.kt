@@ -153,4 +153,24 @@ class UserContextTest : GraphQLTest() {
             assertIs<UserType.Admin>(user)
             assertEquals(1, user.id)
         }
+
+    @Test
+    fun nonUiLoginModeNullTokenResolvesToVisitor() =
+        runTest {
+            serverConfig.authMode.value = AuthMode.SIMPLE_LOGIN
+
+            val user = getUserFromToken(null)
+
+            assertIs<UserType.Visitor>(user)
+        }
+
+    @Test
+    fun nonUiLoginModeArbitraryTokenResolvesToVisitor() =
+        runTest {
+            serverConfig.authMode.value = AuthMode.SIMPLE_LOGIN
+
+            val user = getUserFromToken("not-a-jwt")
+
+            assertIs<UserType.Visitor>(user)
+        }
 }
