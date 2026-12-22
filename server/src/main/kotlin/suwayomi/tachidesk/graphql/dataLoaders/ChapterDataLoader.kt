@@ -31,9 +31,12 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.sum
+import org.jetbrains.exposed.v1.jdbc.Query
+import org.jetbrains.exposed.v1.jdbc.SizedIterable
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.unionAll
 import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.graphql.server.primitives.firstRowPerPartition
 import suwayomi.tachidesk.graphql.server.primitives.inIds
@@ -388,30 +391,35 @@ internal fun lastReadChapterPerManga(
     mangaIds: List<Int>,
     userId: Int,
     lastReadAtByMangaId: Map<Int, Long?>,
+    lookupsPerStatement: Int = LAST_READ_LOOKUPS_PER_STATEMENT,
 ): Map<Int, ChapterType> {
     // 0 is the default of a row never read: too common to look up, and ranked after real times anyway
     val readAt = mangaIds.mapNotNull { id -> lastReadAtByMangaId[id]?.takeIf { it > 0 }?.let { id to it } }.toMap()
+    // One lookup per manga, joined by UNION ALL: H2 uses an IN list only on an index's first column, so a single
+    // LAST_READ_AT IN (...) would scan every chapter the user ever read, out of the library too.
     val lastReadIds =
-        if (readAt.isEmpty()) {
-            emptyList()
-        } else {
-            ChapterUserTable
-                .innerJoin(ChapterTable, { ChapterUserTable.chapter }, { ChapterTable.id })
-                .select(ChapterTable.id, ChapterTable.manga, ChapterTable.sourceOrder, ChapterUserTable.lastReadAt)
-                .where {
-                    (ChapterUserTable.user eq userId) and
-                        (ChapterUserTable.lastReadAt inIds readAt.values) and
-                        (ChapterTable.manga inIds readAt.keys)
-                }.filter { it[ChapterUserTable.lastReadAt] == readAt[it[ChapterTable.manga].value] }
-                .groupBy { it[ChapterTable.manga].value }
-                .map { (_, rows) ->
-                    rows
-                        .minWith(
-                            compareByDescending<ResultRow> { it[ChapterTable.sourceOrder] }.thenBy { it[ChapterTable.id].value },
-                        )[ChapterTable.id]
-                        .value
-                }
-        }
+        readAt.entries
+            .chunked(lookupsPerStatement)
+            .flatMap { chunk ->
+                chunk
+                    .map { (mangaId, lastReadAt) ->
+                        ChapterUserTable
+                            .innerJoin(ChapterTable, { ChapterUserTable.chapter }, { ChapterTable.id })
+                            .select(ChapterTable.id, ChapterTable.manga, ChapterTable.sourceOrder)
+                            .where {
+                                (ChapterUserTable.user eq userId) and
+                                    (ChapterUserTable.lastReadAt eq lastReadAt) and
+                                    (ChapterTable.manga eq mangaId)
+                            }
+                    }.let(::unionAllOf)
+            }.groupBy { it[ChapterTable.manga].value }
+            .map { (_, rows) ->
+                rows
+                    .minWith(
+                        compareByDescending<ResultRow> { it[ChapterTable.sourceOrder] }.thenBy { it[ChapterTable.id].value },
+                    )[ChapterTable.id]
+                    .value
+            }
     val lastRead =
         if (lastReadIds.isEmpty()) {
             emptyMap()
@@ -425,6 +433,16 @@ internal fun lastReadChapterPerManga(
     val unresolved = mangaIds.filterNot { it in lastRead }
     return lastRead + firstChapterPerManga(unresolved, userId, LAST_READ_ORDER)
 }
+
+private fun unionAllOf(queries: List<Query>): SizedIterable<ResultRow> =
+    if (queries.size == 1) {
+        queries.single()
+    } else {
+        queries.drop(2).fold(queries[0].unionAll(queries[1])) { union, query -> union.unionAll(query) }
+    }
+
+// Keeps each statement's bind parameters (3 a lookup) far below PostgreSQL's limit of 65535 for large libraries
+private const val LAST_READ_LOOKUPS_PER_STATEMENT = 500
 
 private val LAST_READ_ORDER =
     listOf(

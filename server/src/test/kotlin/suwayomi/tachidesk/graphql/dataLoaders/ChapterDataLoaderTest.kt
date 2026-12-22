@@ -796,13 +796,17 @@ class ChapterDataLoaderTest : ApplicationTest() {
         val mangaIds = listOf(tie, sameTime, zero, noRow, otherUser)
 
         val lastReadAt = loadChapterStats(mangaIds).map { it.lastReadAt }
+        val times = mangaIds.zip(lastReadAt).toMap()
         val (lookedUp, ranked) =
             transaction {
-                lastReadChapterPerManga(mangaIds, 1, mangaIds.zip(lastReadAt).toMap()) to
+                lastReadChapterPerManga(mangaIds, 1, times) to
                     firstChapterPerManga(mangaIds, 1, lastReadOrder)
             }
+        // One lookup a statement: each statement holds a single lookup, no UNION
+        val oneByOne = transaction { lastReadChapterPerManga(mangaIds, 1, times, lookupsPerStatement = 1) }
 
         assertEquals(ranked.mapValues { it.value.id }, lookedUp.mapValues { it.value.id })
+        assertEquals(lookedUp.mapValues { it.value.id }, oneByOne.mapValues { it.value.id })
         assertEquals(
             listOf("Ch 3", "Ch 1", "Ch 2", "Ch 2", "Ch 2"),
             mangaIds.map { lookedUp[it]?.name },
