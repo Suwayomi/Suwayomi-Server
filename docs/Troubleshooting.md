@@ -76,7 +76,7 @@ Solutions:
 
 
 ## General Troubleshooting
-This guide will try to fix Suwayomi by reseting it to a clean installation state.
+This guide will try to fix Suwayomi by resetting it to a clean installation state.
 
 > [!WARNING]
 > This will remove all your data, including the library.

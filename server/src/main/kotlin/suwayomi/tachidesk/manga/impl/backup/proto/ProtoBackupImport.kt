@@ -45,6 +45,7 @@ import java.io.InputStream
 import java.util.Date
 import java.util.Timer
 import java.util.TimerTask
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 object ProtoBackupImport : ProtoBackupBase() {
@@ -141,7 +142,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         syncMode: SyncRestoreMode,
         load: () -> Backup,
     ): String {
-        val restoreId = System.currentTimeMillis().toString()
+        val restoreId = UUID.randomUUID().toString()
 
         logger.info { "restore($restoreId): queued" }
 

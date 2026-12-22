@@ -16,8 +16,9 @@ enum class SyncRestoreMode {
     ADOPT,
 
     /**
-     * One-time convergence after M0063: merge like a file restore, then set `max(local, remote) + 1`
-     * so the merged copy wins the next upload (chapter versions used to be stuck at 0).
+     * One-time convergence after M0063: merge like a file restore. A manga in the library here and a chapter
+     * with reading data here get `max(local, remote) + 1` so the merged copy wins the next upload (chapter
+     * versions used to be stuck at 0); anything else takes the server's version.
      */
     CONVERGE,
     ;
