@@ -31,6 +31,7 @@ import suwayomi.tachidesk.graphql.types.preferenceOf
 import suwayomi.tachidesk.graphql.types.updateFilterList
 import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
 import suwayomi.tachidesk.manga.impl.Source
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.MangaTable
@@ -106,7 +107,7 @@ class SourceMutation {
                     val source =
                         SourceTable
                             .selectAll()
-                            .where { SourceTable.id eq sourceId }
+                            .where { (SourceTable.id eq sourceId) and ExtensionVisibility.sourceOp(userId) }
                             .firstOrNull()
                             ?.let { SourceType(it) }
 
@@ -172,7 +173,7 @@ class SourceMutation {
                     val sources =
                         SourceTable
                             .selectAll()
-                            .where { SourceTable.id inList allSourceIds }
+                            .where { (SourceTable.id inList allSourceIds) and ExtensionVisibility.sourceOp(userId) }
                             .mapNotNull { SourceType(it) }
                             .distinctBy { it.id }
 
@@ -257,7 +258,7 @@ class SourceMutation {
                 suspendTransaction {
                     SourceTable
                         .selectAll()
-                        .where { SourceTable.id inList allSourceIds }
+                        .where { (SourceTable.id inList allSourceIds) and ExtensionVisibility.sourceOp(userId) }
                         .mapNotNull { SourceType(it) }
                         .distinctBy { it.id }
                 }
@@ -312,7 +313,7 @@ class SourceMutation {
             //     throw ForbiddenException()
             // }
 
-            val source = GetSource.getSourceOrNull(sourceId)!!
+            val source = sourceId.takeIf { ExtensionVisibility.canSeeSource(userId, it) }?.let { GetSource.getSourceOrNull(it) }!!
             val mangasPage =
                 when (type) {
                     FetchSourceMangaType.SEARCH -> {
@@ -377,11 +378,15 @@ class SourceMutation {
 
     @RequireAuth
     @RequirePermissions(UserPermission.MANAGE_SOURCE_PREFERENCES)
-    fun updateSourcePreference(input: UpdateSourcePreferenceInput): CompletableFuture<UpdateSourcePreferencePayload?> {
+    fun updateSourcePreference(
+        @GraphQLIgnore
+        userId: Int,
+        input: UpdateSourcePreferenceInput,
+    ): CompletableFuture<UpdateSourcePreferencePayload?> {
         val (clientMutationId, sourceId, change) = input
 
         return future {
-            Source.setSourcePreference(sourceId, change.position, "") { preference ->
+            Source.setSourcePreference(userId, sourceId, change.position, "") { preference ->
                 when (preference) {
                     is SwitchPreferenceCompat -> change.switchState
                     is CheckBoxPreference -> change.checkBoxState

@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.i18n.MR
 import suwayomi.tachidesk.manga.impl.extension.Extension
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
@@ -134,6 +135,7 @@ object NavigationRepository {
     ): Pair<List<OpdsSourceNavEntry>, Long> =
         transaction {
             val perPage = opdsItemsPerPage(userId)
+            val visibleOp = ExtensionVisibility.sourceOp(userId)
             val query =
                 SourceTable
                     .leftJoin(
@@ -142,6 +144,7 @@ object NavigationRepository {
                         otherColumn = { ExtensionTable.id },
                     ).select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                     .where { ExtensionTable.isInstalled eq true }
+                    .andWhere { visibleOp }
                     .groupBy(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                     .orderBy(SourceTable.name to SortOrder.ASC)
 

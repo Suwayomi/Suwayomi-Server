@@ -45,6 +45,7 @@ import suwayomi.tachidesk.graphql.server.primitives.greaterNotUnique
 import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.SourceNodeList
 import suwayomi.tachidesk.graphql.types.SourceType
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.server.JavalinSetup.future
@@ -154,6 +155,8 @@ class SourceQuery {
     fun sources(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
         dataFetchingEnvironment: DataFetchingEnvironment,
         condition: SourceCondition? = null,
         filter: SourceFilter? = null,
@@ -175,11 +178,13 @@ class SourceQuery {
         offset: Int? = null,
     ): CompletableFuture<SourceNodeList> =
         future {
+            val visibleOp = ExtensionVisibility.sourceOp(userId)
             val (queryResults, resultsAsType) =
                 suspendTransaction {
                     val res = SourceTable.selectAll()
 
                     res.applyOps(null, condition, filter)
+                    res.andWhere { visibleOp }
 
                     // hide NSFW sources from users without the NSFW permission
                     // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {

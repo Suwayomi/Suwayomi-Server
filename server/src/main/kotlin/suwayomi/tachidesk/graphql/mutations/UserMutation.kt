@@ -27,10 +27,13 @@ import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.directives.RequirePermissions
 import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.manga.impl.Chapter
+import suwayomi.tachidesk.manga.impl.extension.Extension
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 import suwayomi.tachidesk.manga.impl.util.lang.isNotEmpty
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.ExtensionUserTable
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.database.SQL_ID_CHUNK_SIZE
@@ -405,8 +408,13 @@ class UserMutation {
                 }
             }
 
-            val chapterIds =
+            val (chapterIds, heldPkgs) =
                 transaction {
+                    val pkgs =
+                        (ExtensionTable innerJoin ExtensionUserTable)
+                            .select(ExtensionTable.pkgName)
+                            .where { ExtensionUserTable.user eq target }
+                            .map { it[ExtensionTable.pkgName] }
                     val ids =
                         ChapterUserTable
                             .select(ChapterUserTable.chapter)
@@ -422,13 +430,20 @@ class UserMutation {
                     if (UserAccountTable.deleteWhere { UserAccountTable.id eq target } == 0) {
                         throw IllegalArgumentException("user $target not found")
                     }
-                    ids
+                    ids to pkgs
                 }
 
             SessionVersion.forget(target)
             UserSettings.resetAll(target)
             TrackerManager.services.forEach { it.logout(target) }
             KoreaderSyncService.logout(target)
+            heldPkgs.forEach { pkgName ->
+                try {
+                    Extension.uninstallIfOrphaned(pkgName)
+                } catch (e: Exception) {
+                    KotlinLogging.logger { }.error(e) { "Error removing extension $pkgName of deleted user $target" }
+                }
+            }
             chapterIds.chunked(SQL_ID_CHUNK_SIZE).forEach {
                 try {
                     Chapter.deleteDownloadedChapters(target, it)

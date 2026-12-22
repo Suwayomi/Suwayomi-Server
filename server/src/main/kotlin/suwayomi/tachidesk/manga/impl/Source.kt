@@ -26,6 +26,7 @@ import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.manga.impl.extension.Extension.proxyExtensionIconUrl
+import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrNull
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrStub
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.unregisterSource
@@ -132,6 +133,7 @@ object Source {
     private val jsonMapper: JsonMapper by injectLazy()
 
     fun setSourcePreference(
+        userId: Int,
         sourceId: Long,
         position: Int,
         value: String,
@@ -144,7 +146,7 @@ object Source {
             }
         },
     ) {
-        val screen = preferenceScreenMap[sourceId]!!
+        val screen = preferenceScreenMap[sourceId]?.takeIf { ExtensionVisibility.canSeeSource(userId, sourceId) }!!
         val pref = screen.preferences[position]
 
         if (!pref.isEnabled) {
