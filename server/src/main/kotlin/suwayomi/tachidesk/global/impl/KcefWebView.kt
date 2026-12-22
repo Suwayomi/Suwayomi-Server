@@ -2,6 +2,7 @@ package suwayomi.tachidesk.global.impl
 
 import eu.kanade.tachiyomi.network.NetworkHelper
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.javalin.websocket.WsContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,6 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -21,16 +21,12 @@ import org.cef.CefSettings
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.browser.CefRendering
-import org.cef.handler.CefDisplayHandlerAdapter
-import org.cef.handler.CefLifeSpanHandlerAdapter
 import org.cef.handler.CefLoadHandler
-import org.cef.handler.CefLoadHandlerAdapter
 import org.cef.handler.CefRenderHandlerAdapter
 import org.cef.input.CefTouchEvent
 import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
 import uy.kohesive.injekt.injectLazy
-import xyz.nulldev.androidcompat.webkit.CefHelper
 import xyz.nulldev.androidcompat.webkit.dispose
 import xyz.nulldev.androidcompat.webkit.evaluateJavaScriptDecoded
 import java.awt.Component
@@ -48,6 +44,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
@@ -55,21 +52,32 @@ import javax.imageio.stream.MemoryCacheImageOutputStream
 import javax.swing.JPanel
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
+import kotlin.uuid.Uuid
 
 private val FRAME_INTERVAL = 50.milliseconds
 private const val JPEG_QUALITY = 0.8f
+private const val MAX_UNACKNOWLEDGED_FRAMES = 2
 
-class KcefWebView {
+class KcefWebView(
+    val kcefClient: CefClient,
+    val ws: WsContext,
+    val sessionId: Uuid,
+) {
     private val logger = KotlinLogging.logger {}
     private val renderHandler = RenderHandler()
     private val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameRequests = Channel<Unit>(Channel.CONFLATED)
-    private val kcefClient: CefClient
-    private val browser: CefBrowser
     private var width = 1000
     private var height = 1000
     private var initialized = false
     private var initialUrl: String? = null
+    val browser: CefBrowser
+    val unacknowledgedFrames = AtomicInteger()
+
+    // The client confirms every frame it receives. Waiting for that, instead of only for the socket write,
+    // keeps frames from piling up in network buffers on slow connections.
+    private val canSendFrame: Boolean
+        get() = unacknowledgedFrames.get() < MAX_UNACKNOWLEDGED_FRAMES
 
     companion object {
         private val networkHelper: NetworkHelper by injectLazy()
@@ -135,97 +143,13 @@ class KcefWebView {
         val content: String,
     ) : Event()
 
-    private inner class LifeSpanHandler : CefLifeSpanHandlerAdapter() {
-        override fun onAfterCreated(browser: CefBrowser) {
-            val ua = System.getProperty("http.agent")
-            logger.debug { "Setting user agent $ua" }
-            val args = """
-            {
-                "userAgent": ${Json.encodeToString(ua)}
-            }
-            """
-            browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
-                if (ex != null) {
-                    logger.error(ex) { "Failed to set user agent" }
-                } else {
-                    logger.debug { "Successfully set user agent: $res" }
-                }
-                initialized = true
-                initialUrl?.let {
-                    logger.info { "Late-load URL $it" }
-                    browser.loadURL(it)
-                }
-                initialUrl = null
-            }
-        }
-    }
-
-    private inner class DisplayHandler : CefDisplayHandlerAdapter() {
-        override fun onConsoleMessage(
-            browser: CefBrowser,
-            level: CefSettings.LogSeverity,
-            message: String,
-            source: String,
-            line: Int,
-        ): Boolean {
-            WebView.notifyAllClients(
-                Json.encodeToString<Event>(
-                    ConsoleEvent(level.ordinal, message, source, line),
-                ),
-            )
-            logger.trace { "$source:$line: $message" }
-            return true
-        }
-
-        override fun onAddressChange(
-            browser: CefBrowser,
-            frame: CefFrame,
-            url: String,
-        ) {
-            if (!frame.isMain) return
-            this@KcefWebView.browser.evaluateJavaScriptDecoded("document.title") {
-                WebView.notifyAllClients(
-                    Json.encodeToString<Event>(
-                        AddressEvent(url, it ?: ""),
-                    ),
-                )
-            }
-            flush()
-        }
-
-        override fun onStatusMessage(
-            browser: CefBrowser,
-            value: String,
-        ) {
-            WebView.notifyAllClients(
-                Json.encodeToString<Event>(
-                    StatusEvent(value),
-                ),
-            )
-        }
-    }
-
-    private inner class LoadHandler : CefLoadHandlerAdapter() {
-        override fun onLoadEnd(
-            browser: CefBrowser,
-            frame: CefFrame,
-            httpStatusCode: Int,
-        ) {
-            logger.trace { "Load event: ${frame.name} - ${frame.url}" }
-            if (httpStatusCode > 0 && frame.isMain) handleLoad(frame.url, httpStatusCode)
-            flush()
-        }
-
-        override fun onLoadError(
-            browser: CefBrowser,
-            frame: CefFrame,
-            errorCode: CefLoadHandler.ErrorCode,
-            errorText: String,
-            failedUrl: String,
-        ) {
-            if (frame.isMain) handleLoad(failedUrl, 0, errorText)
-        }
-    }
+    @Serializable
+    @SerialName("popup")
+    private data class PopupEvent(
+        val url: String,
+        val target: String,
+        val sessionId: String,
+    ) : Event()
 
     // Loosely based on
     // https://github.com/JetBrains/jcef/blob/main/java/org/cef/browser/CefBrowserOsr.java
@@ -271,7 +195,7 @@ class KcefWebView {
             val frame =
                 synchronized(lock) {
                     if (!hasNewPixels) return
-                    if (!WebView.canSendFrame) {
+                    if (!canSendFrame) {
                         // the client hasn't received the previous frames yet, retry with the newest pixels later
                         frameRequests.trySend(Unit)
                         return
@@ -303,20 +227,11 @@ class KcefWebView {
                 jpegWriter.output = it
                 jpegWriter.write(null, IIOImage(frame, null, null), jpegParams)
             }
-            WebView.sendFrame(stream.toByteArray(), this@KcefWebView)
+            WebView.sendFrame(ws, stream.toByteArray(), this@KcefWebView)
         }
     }
 
     init {
-        kcefClient =
-            runBlocking {
-                CefHelper.createClient().apply {
-                    addLifeSpanHandler(LifeSpanHandler())
-                    addDisplayHandler(DisplayHandler())
-                    addLoadHandler(LoadHandler())
-                }
-            }
-
         logger.debug { "Start loading cookies" }
         CefCookieManager.getGlobalManager().apply {
             val cookies = networkHelper.cookieStore.getStoredCookies()
@@ -367,7 +282,6 @@ class KcefWebView {
         frameScope.coroutineContext.cancelChildren()
         flush()
         browser.dispose()
-        kcefClient.dispose()
     }
 
     fun loadUrl(url: String) {
@@ -376,6 +290,87 @@ class KcefWebView {
         } else {
             initialUrl = url
         }
+    }
+
+    fun lateLoadDone() {
+        initialized = true
+        initialUrl?.let {
+            logger.info { "Late-load URL $it" }
+            browser.loadURL(it)
+        }
+        initialUrl = null
+    }
+
+    fun handlePopup(
+        target_url: String,
+        target_frame_name: String,
+    ) {
+        logger.debug { "Handling popup for $target_url" }
+        WebView.notifyClient(
+            ws,
+            Json.encodeToString<Event>(
+                PopupEvent(target_url, target_frame_name, sessionId.toString()),
+            ),
+        )
+    }
+
+    fun handleConsoleMessage(
+        level: CefSettings.LogSeverity,
+        message: String,
+        source: String,
+        line: Int,
+    ) {
+        WebView.notifyClient(
+            ws,
+            Json.encodeToString<Event>(
+                ConsoleEvent(level.ordinal, message, source, line),
+            ),
+        )
+        logger.trace { "$source:$line: $message" }
+    }
+
+    fun handleAddressChange(
+        frame: CefFrame,
+        url: String,
+    ) {
+        if (!frame.isMain || !initialized) return
+        browser.evaluateJavaScriptDecoded("document.title") {
+            WebView.notifyClient(
+                ws,
+                Json.encodeToString<Event>(
+                    AddressEvent(url, it ?: ""),
+                ),
+            )
+        }
+        flush()
+    }
+
+    fun handleStatusChange(value: String) {
+        WebView.notifyClient(
+            ws,
+            Json.encodeToString<Event>(
+                StatusEvent(value),
+            ),
+        )
+    }
+
+    fun handleLoadEnd(
+        frame: CefFrame,
+        httpStatusCode: Int,
+    ) {
+        if (!initialized) return
+        logger.trace { "Load event: ${frame.name} - ${frame.url}" }
+        if (httpStatusCode > 0 && frame.isMain) handleLoad(frame.url, httpStatusCode)
+        flush()
+    }
+
+    fun handleLoadError(
+        frame: CefFrame,
+        errorCode: CefLoadHandler.ErrorCode,
+        errorText: String,
+        failedUrl: String,
+    ) {
+        if (frame.isMain) handleLoad(failedUrl, 0, errorText)
     }
 
     fun resize(
@@ -632,7 +627,7 @@ class KcefWebView {
     }
 
     fun event(msg: WebView.JsEventMessage) {
-        val component = browser?.uiComponent ?: return
+        val component = browser.uiComponent ?: return
         val type = msg.eventType
         val clickX = msg.clickX
         val clickY = msg.clickY
@@ -753,7 +748,7 @@ class KcefWebView {
     }
 
     fun paste(msg: String) {
-        val component = browser?.uiComponent ?: return
+        val component = browser.uiComponent ?: return
         for (c in msg) {
             browser.sendKeyEvent(keyEvent(c, component, KeyEvent.KEY_PRESSED, 0)!!)
             keyEvent(c, component, KeyEvent.KEY_TYPED, 0)?.let { browser.sendKeyEvent(it) }
@@ -762,7 +757,7 @@ class KcefWebView {
     }
 
     fun copy() {
-        val frame = browser?.focusedFrame ?: return
+        val frame = browser.focusedFrame ?: return
         frame.copy()
         val clip =
             try {
@@ -778,7 +773,8 @@ class KcefWebView {
                 logger.warn(e) { "Failed to get clipboard contents" }
                 return
             }
-        WebView.notifyAllClients(
+        WebView.notifyClient(
+            ws,
             Json.encodeToString<Event>(
                 CopyEvent(text),
             ),
@@ -804,7 +800,8 @@ class KcefWebView {
     ) {
         browser.evaluateJavaScriptDecoded("document.title") {
             logger.trace { "Load finished with title $it" }
-            WebView.notifyAllClients(
+            WebView.notifyClient(
+                ws,
                 Json.encodeToString<Event>(
                     LoadEvent(url, it ?: "", status, error),
                 ),

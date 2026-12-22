@@ -376,6 +376,7 @@
         const origTitle = document.title;
         const params = new URLSearchParams(window.location.search);
         const token = params.get('token');
+        const sessionId = params.get('sessionId');
 
         function connectWs(socketUrl, token) {
             return new Promise((resolve, reject) => {
@@ -451,10 +452,12 @@
 
         (async function() {
             try {
-                const socketUrl = (window.location.origin + window.location.pathname).replace(/^http/,'ws');
-                // we pass the token as the subprotocol, which is widely considered the best solution to passing tokens
-                // browsers don't support setting custom headers for WebSockets...
-                const socket = await connectWs(socketUrl, token);
+                const socketUrl = new URL((window.location.origin + window.location.pathname).replace(/^http/, 'ws'));
+                if (sessionId)
+                    socketUrl.searchParams.set('sessionId', sessionId);
+                else
+                    socketUrl.searchParams.delete('sessionId');
+                const socket = await connectWs(socketUrl.toString(), token);
 
                 urlInput.disabled = false;
                 goButton.disabled = false;
@@ -464,6 +467,7 @@
                 let url = '';
                 try {
                     url = window.decodeURIComponent(window.location.hash.replace(/^#/, ''));
+                    console.log('Initializing with', url)
                 } catch (e) {
                     console.error(e);
                 }
@@ -637,6 +641,15 @@
                         case "copy":
                             copy(obj.content);
                             break;
+                        case "popup": {
+                            if (!obj.target) obj.target = "_blank";
+                            const target = ["_self", "_blank", "_parent", "_top", "_unfencedTop"].indexOf(obj.target) >= 0 ? obj.target : 'suwayomi_' + obj.sessionId + obj.target;
+                            const u = new URL(window.location);
+                            u.searchParams.set('sessionId', obj.sessionId);
+                            u.hash = '#' + window.encodeURIComponent(obj.url);
+                            console.log('Opening poup with target', target, 'url=' + obj.url, u);
+                            window.open(u, target);
+                        } break;
                         default:
                             console.warn("Unknown event", obj.type)
                             break;
@@ -645,7 +658,7 @@
 
                 socket.addEventListener('close', e => {
                     if (e.wasClean) {
-                        console.log(`WebSocket connection closed cleanly, code=` + e.code + `, reason=` + e.reason);
+                        console.log('WebSocket connection closed cleanly, code=' + e.code + ', reason=' + e.reason);
                     } else {
                         console.error('WebSocket connection died', e);
                     }
