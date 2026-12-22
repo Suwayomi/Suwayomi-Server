@@ -34,7 +34,7 @@ import uy.kohesive.injekt.injectLazy
 import java.io.IOException
 import java.util.UUID
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -77,7 +77,7 @@ object SyncYomiSyncService {
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
-    private val fullSyncInterval = 24.hours
+    private val fullSyncInterval = 7.days
     private val pendingDeletionsLock = Any()
 
     @Serializable
@@ -228,7 +228,6 @@ object SyncYomiSyncService {
         return SyncResult(remote, changed = changed, protocolV2 = true)
     }
 
-    // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
         if (syncCursor(userId) == 0L || syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)) return true
