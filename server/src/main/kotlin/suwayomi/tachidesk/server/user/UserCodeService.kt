@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.core.lowerCase
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -57,12 +58,20 @@ object UserCodeService {
         val purpose: UserCodePurpose,
         val user: Int?,
         val createdBy: Int,
+        val createdByUsername: String?,
         val createdAt: Long,
         val expiresAt: Long,
         val permissions: List<UserPermission>?,
     )
 
     private fun now(): Instant = Clock.System.now()
+
+    private fun usernameFor(userId: Int): String? =
+        UserAccountTable
+            .select(UserAccountTable.username)
+            .where { UserAccountTable.id eq userId }
+            .firstOrNull()
+            ?.get(UserAccountTable.username)
 
     /**
      * Generates a 128-bit random code encoded as HEX.
@@ -88,17 +97,11 @@ object UserCodeService {
                 "The built-in admin user cannot use recovery codes"
             }
 
-            val userExists =
-                transaction {
-                    UserAccountTable
-                        .selectAll()
-                        .where { UserAccountTable.id eq userId }
-                        .isNotEmpty()
-                }
-
-            require(userExists) {
+            require(usernameFor(userId) != null) {
                 "User not found"
             }
+
+            val issuerUsername = usernameFor(issuedBy)
 
             val now = now()
 
@@ -119,6 +122,7 @@ object UserCodeService {
                 it[UserCodeTable.type] = UserCodePurpose.RECOVERY.name
                 it[UserCodeTable.codeHash] = Bcrypt.encryptPassword(code)
                 it[UserCodeTable.createdBy] = issuedBy
+                it[UserCodeTable.createdByUsername] = issuerUsername
                 it[UserCodeTable.createdAt] = now.epochSeconds
                 it[UserCodeTable.expiresAt] = expiresAt.epochSeconds
             }
@@ -142,11 +146,14 @@ object UserCodeService {
             val code = generateCode()
             val expiresAt = now + REGISTRATION_TTL
 
+            val issuerUsername = usernameFor(issuedBy)
+
             val id =
                 UserCodeTable.insertAndGetId {
                     it[UserCodeTable.type] = UserCodePurpose.REGISTRATION.name
                     it[UserCodeTable.codeHash] = Bcrypt.encryptPassword(code)
                     it[UserCodeTable.createdBy] = issuedBy
+                    it[UserCodeTable.createdByUsername] = issuerUsername
                     it[UserCodeTable.createdAt] = now.epochSeconds
                     it[UserCodeTable.expiresAt] = expiresAt.epochSeconds
                     it[UserCodeTable.hasPermissions] = userPermissions != null
@@ -180,7 +187,7 @@ object UserCodeService {
 
         val codeId = match[UserCodeTable.id].value
         val userId =
-            requireNotNull(match[UserCodeTable.user]?.value) {
+            requireNotNull(match[UserCodeTable.user]) {
                 "recovery code is not bound to a user"
             }
 
@@ -308,8 +315,9 @@ object UserCodeService {
                 OutstandingCode(
                     id = codeId,
                     purpose = UserCodePurpose.valueOf(row[UserCodeTable.type]),
-                    user = row[UserCodeTable.user]?.value,
+                    user = row[UserCodeTable.user],
                     createdBy = row[UserCodeTable.createdBy],
+                    createdByUsername = row[UserCodeTable.createdByUsername],
                     createdAt = row[UserCodeTable.createdAt],
                     expiresAt = row[UserCodeTable.expiresAt],
                     // null = the code was created without a permission set (defaults apply);
