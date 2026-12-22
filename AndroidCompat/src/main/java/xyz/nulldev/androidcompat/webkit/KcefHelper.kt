@@ -92,6 +92,12 @@ internal fun plainValue(json: String): String? =
         else -> json
     }
 
+// The page as UTF-8 led by a byte order mark: CEF sends no charset, and
+// without one Chromium reads the page as windows-1252, unlike Android
+internal fun utf8Document(html: String): ByteArray = UTF8_BOM + html.toByteArray(Charsets.UTF_8)
+
+private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
 fun CefBrowser.dispose() {
     stopLoad()
     setCloseAllowed()
