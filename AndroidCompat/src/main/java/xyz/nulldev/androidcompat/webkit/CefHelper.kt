@@ -60,7 +60,12 @@ object CefHelper {
                         .apply {
                             appArgsAsList.addAll(
                                 arrayOf(
-                                    "--disable-gpu",
+                                    // Software WebGL via ANGLE SwiftShader instead of --disable-gpu (--use-gl=disabled)
+                                    "--use-gl=angle",
+                                    "--use-angle=swiftshader",
+                                    "--enable-unsafe-swiftshader",
+                                    "--disable-gpu-sandbox",
+                                    "--disable-blink-features=AutomationControlled",
                                     "--mute-audio",
                                     // #1486 needed to be able to render without a window
                                     "--off-screen-rendering-enabled",

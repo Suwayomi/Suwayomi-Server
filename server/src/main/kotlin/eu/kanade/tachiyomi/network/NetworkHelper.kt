@@ -23,6 +23,7 @@ import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
+import suwayomi.tachidesk.server.generated.BuildConfig
 import java.net.CookieHandler
 import java.net.CookieManager
 import java.net.CookiePolicy
@@ -48,14 +49,27 @@ class NetworkHelper(
     }
     // Tachidesk <--
 
-    private val userAgent =
-        MutableStateFlow(
-            "Mozilla/5.0 (Linux; Android 10; K) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
-        )
+    private val userAgent = MutableStateFlow(defaultDesktopUserAgent())
     val userAgentFlow = userAgent.asStateFlow()
 
     fun defaultUserAgentProvider(): String = userAgent.value
+
+    companion object {
+        internal fun defaultDesktopUserAgent(
+            jcefVersion: String = BuildConfig.JCEF_VERSION,
+            osName: String = System.getProperty("os.name").orEmpty(),
+        ): String {
+            val chromeMajor = jcefVersion.substringBefore('.').takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: "144"
+            val normalizedOs = osName.lowercase()
+            val platform =
+                when {
+                    normalizedOs.contains("win") -> "Windows NT 10.0; Win64; x64"
+                    normalizedOs.contains("mac") -> "Macintosh; Intel Mac OS X 10_15_7"
+                    else -> "X11; Linux x86_64"
+                }
+            return "Mozilla/5.0 ($platform) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeMajor.0.0.0 Safari/537.36"
+        }
+    }
 
     init {
         @OptIn(DelicateCoroutinesApi::class)
