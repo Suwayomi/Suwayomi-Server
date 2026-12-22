@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**WebView**) Pass `evaluateJavascript` results to extensions serialized as JSON, like Android
 - (**WebView**) Report dead renderers through `onRenderProcessGone` instead of leaving extensions waiting
 - (**WebView**) Fix `evaluateJavascript` not returning the result of multi-line scripts
+- (**WebView**) Match default User-Agent to the embedded Chromium version/platform and enable ANGLE SwiftShader WebGL in KCEF
 
 ### Deprecated
 - (**Authentication**) `BASIC_AUTH` is now deprecated

@@ -14,6 +14,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import org.cef.CefClient
@@ -31,6 +34,7 @@ import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
 import uy.kohesive.injekt.injectLazy
 import xyz.nulldev.androidcompat.webkit.CefHelper
+import xyz.nulldev.androidcompat.webkit.KcefWebSettings
 import xyz.nulldev.androidcompat.webkit.dispose
 import xyz.nulldev.androidcompat.webkit.evaluateJavaScriptDecoded
 import java.awt.Component
@@ -138,12 +142,15 @@ class KcefWebView {
     private inner class LifeSpanHandler : CefLifeSpanHandlerAdapter() {
         override fun onAfterCreated(browser: CefBrowser) {
             val ua = System.getProperty("http.agent")
-            logger.debug { "Setting user agent $ua" }
-            val args = """
-            {
-                "userAgent": ${Json.encodeToString(ua)}
-            }
-            """
+            val metadata = KcefWebSettings.userAgentMetadataForOrNull(ua)
+            logger.debug { "Setting user agent $ua (metadata=$metadata)" }
+            val args =
+                buildJsonObject {
+                    put("userAgent", ua)
+                    metadata?.let {
+                        put("userAgentMetadata", Json.encodeToJsonElement(it))
+                    }
+                }.toString()
             browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
                 if (ex != null) {
                     logger.error(ex) { "Failed to set user agent" }

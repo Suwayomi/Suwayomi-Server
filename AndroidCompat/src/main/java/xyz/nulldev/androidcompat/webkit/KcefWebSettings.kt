@@ -566,22 +566,141 @@ class KcefWebSettings : WebSettings() {
     }
 
     companion object {
+        private val CHROME_VERSION_REGEX = Regex("""(?:Chrome|Chromium|CriOS)/(\d+(?:\.\d+)*)""")
+        private val ANDROID_VERSION_REGEX = Regex("""Android\s+(\d+(?:\.\d+)*)""")
+        private val MACOS_VERSION_REGEX = Regex("""Mac OS X\s+(\d+(?:[._]\d+)*)""")
+
         fun defaultUserAgent() = System.getProperty("http.agent")
 
-        // TODO: Should we support basic parsing of UA? Currently if no metadata is provided, metadata and UA will mismatch
-        fun defaultUserAgentMetadata() =
-            UserAgentMetadata(
-                "",
-                true,
-                "2312DRAABG",
-                "Android",
-                "15.0.0",
-                "",
-                listOf(UserAgentBrandVersion("Chromium", "149"), UserAgentBrandVersion("Not)A;Brand", "24")),
-                listOf("Mobile"),
-                listOf(UserAgentBrandVersion("Chromium", "149.0.7827.197"), UserAgentBrandVersion("Not)A;Brand", "24.0.0.0")),
-                false,
-                "149.0.7827.197",
-            )
+        fun defaultUserAgentMetadata(): UserAgentMetadata = userAgentMetadataForOrNull(defaultUserAgent()) ?: hostFallbackMetadata()
+
+        fun userAgentMetadataForOrNull(
+            userAgent: String?,
+            osArch: String = System.getProperty("os.arch").orEmpty(),
+        ): UserAgentMetadata? {
+            if (userAgent.isNullOrBlank()) return null
+            val fullVersion = CHROME_VERSION_REGEX.find(userAgent)?.groupValues?.get(1) ?: return null
+            val majorVersion = fullVersion.substringBefore('.')
+            val normalizedFullVersion = normalizeVersion(fullVersion, 4)
+            val arch = if (osArch.lowercase().let { it.contains("aarch64") || it.contains("arm") }) "arm" else "x86"
+
+            val brands =
+                listOf(
+                    UserAgentBrandVersion("Chromium", majorVersion),
+                    UserAgentBrandVersion("Not)A;Brand", "24"),
+                )
+            val fullVersionList =
+                listOf(
+                    UserAgentBrandVersion("Chromium", normalizedFullVersion),
+                    UserAgentBrandVersion("Not)A;Brand", "24.0.0.0"),
+                )
+
+            return when {
+                userAgent.contains("Android", ignoreCase = true) -> {
+                    val mobile = userAgent.contains("Mobile", ignoreCase = true)
+                    val platformVersion =
+                        ANDROID_VERSION_REGEX
+                            .find(userAgent)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.let { normalizeVersion(it, 3) }
+                            ?: "10.0.0"
+                    UserAgentMetadata(
+                        architecture = "",
+                        mobile = mobile,
+                        model = "",
+                        platform = "Android",
+                        platformVersion = platformVersion,
+                        bitness = "",
+                        brands = brands,
+                        formFactors = listOf(if (mobile) "Mobile" else "Tablet"),
+                        fullVersionList = fullVersionList,
+                        wow64 = false,
+                        fullVersion = normalizedFullVersion,
+                    )
+                }
+
+                userAgent.contains("Windows", ignoreCase = true) -> {
+                    UserAgentMetadata(
+                        architecture = "x86",
+                        mobile = false,
+                        model = "",
+                        platform = "Windows",
+                        platformVersion = "10.0.0",
+                        bitness = "64",
+                        brands = brands,
+                        formFactors = listOf("Desktop"),
+                        fullVersionList = fullVersionList,
+                        wow64 = false,
+                        fullVersion = normalizedFullVersion,
+                    )
+                }
+
+                userAgent.contains("Macintosh", ignoreCase = true) || userAgent.contains("Mac OS X", ignoreCase = true) -> {
+                    val platformVersion =
+                        MACOS_VERSION_REGEX
+                            .find(userAgent)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.replace('_', '.')
+                            ?.let { normalizeVersion(it, 3) }
+                            ?: "10.15.7"
+                    UserAgentMetadata(
+                        architecture = arch,
+                        mobile = false,
+                        model = "",
+                        platform = "macOS",
+                        platformVersion = platformVersion,
+                        bitness = "64",
+                        brands = brands,
+                        formFactors = listOf("Desktop"),
+                        fullVersionList = fullVersionList,
+                        wow64 = false,
+                        fullVersion = normalizedFullVersion,
+                    )
+                }
+
+                else -> {
+                    UserAgentMetadata(
+                        architecture = arch,
+                        mobile = false,
+                        model = "",
+                        platform = "Linux",
+                        platformVersion = "",
+                        bitness = "64",
+                        brands = brands,
+                        formFactors = listOf("Desktop"),
+                        fullVersionList = fullVersionList,
+                        wow64 = false,
+                        fullVersion = normalizedFullVersion,
+                    )
+                }
+            }
+        }
+
+        private fun hostFallbackMetadata(
+            osName: String = System.getProperty("os.name").orEmpty(),
+            osArch: String = System.getProperty("os.arch").orEmpty(),
+        ): UserAgentMetadata {
+            val normalizedOs = osName.lowercase()
+            val fakeUa =
+                when {
+                    normalizedOs.contains("win") -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/144.0.0.0"
+                    normalizedOs.contains("mac") -> "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/144.0.0.0"
+                    else -> "Mozilla/5.0 (X11; Linux x86_64) Chrome/144.0.0.0"
+                }
+            return userAgentMetadataForOrNull(fakeUa, osArch)!!
+        }
+
+        private fun normalizeVersion(
+            version: String,
+            parts: Int,
+        ): String {
+            val segments = version.split('.').toMutableList()
+            while (segments.size < parts) {
+                segments.add("0")
+            }
+            return segments.take(parts).joinToString(".")
+        }
     }
 }
