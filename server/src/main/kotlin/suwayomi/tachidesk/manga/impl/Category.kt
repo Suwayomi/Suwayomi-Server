@@ -7,14 +7,17 @@ package suwayomi.tachidesk.manga.impl
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.leftJoin
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -28,8 +31,7 @@ import suwayomi.tachidesk.manga.model.dataclass.CategoryDataClass
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryMetaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
-import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.toDataClass
 
 object Category {
@@ -196,19 +198,30 @@ object Category {
         }
     }
 
+    /**
+     * The user's library series that are in no category, selecting [columns], read from the user's rows alone.
+     *
+     * Both tables reference MANGA with a cascade, so joining MANGA would change no row; it would only read
+     * every series' row, description included, to count or test them.
+     */
+    fun uncategorizedLibrary(
+        userId: Int,
+        vararg columns: Expression<*>,
+    ): Query =
+        MangaUserTable
+            .leftJoin(
+                CategoryMangaTable,
+                onColumn = { MangaUserTable.manga },
+                otherColumn = { CategoryMangaTable.manga },
+                additionalConstraint = { CategoryMangaTable.user eq userId },
+            ).select(columns.toList())
+            .where {
+                (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) and CategoryMangaTable.manga.isNull()
+            }
+
     private fun needsDefaultCategory(userId: Int) =
         transaction {
-            MangaTable
-                .getLibraryWithUserData(userId)
-                .leftJoin(
-                    CategoryMangaTable,
-                    onColumn = { MangaTable.id },
-                    otherColumn = { CategoryMangaTable.manga },
-                    additionalConstraint = { CategoryMangaTable.user eq userId },
-                ).selectAll()
-                .where { CategoryMangaTable.manga.isNull() }
-                .empty()
-                .not()
+            uncategorizedLibrary(userId, MangaUserTable.manga).empty().not()
         }
 
     const val DEFAULT_CATEGORY_NAME = "Default"
@@ -268,19 +281,15 @@ object Category {
     ): Int =
         transaction {
             if (categoryId == getDefaultCategoryId(userId)) {
-                MangaTable
-                    .getLibraryWithUserData(userId)
-                    .leftJoin(
-                        CategoryMangaTable,
-                        onColumn = { MangaTable.id },
-                        otherColumn = { CategoryMangaTable.manga },
-                        additionalConstraint = { CategoryMangaTable.user eq userId },
-                    ).selectAll()
-                    .where { CategoryMangaTable.manga.isNull() }
+                uncategorizedLibrary(userId, MangaUserTable.manga)
             } else {
                 CategoryMangaTable
-                    .innerJoin(MangaTable.getLibraryWithUserData(userId))
-                    .selectAll()
+                    .innerJoin(
+                        MangaUserTable,
+                        onColumn = { CategoryMangaTable.manga },
+                        otherColumn = { MangaUserTable.manga },
+                        additionalConstraint = { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) },
+                    ).select(CategoryMangaTable.manga)
                     .where { CategoryMangaTable.category eq categoryId and (CategoryMangaTable.user eq userId) }
             }.count().toInt()
         }

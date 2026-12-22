@@ -8,23 +8,17 @@ package suwayomi.tachidesk.graphql
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import org.jetbrains.exposed.v1.core.count
-import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.leftJoin
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
-import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Assumptions
 import suwayomi.tachidesk.graphql.types.DatabaseType
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.CategoryManga
-import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.user.UserCodeService
 import suwayomi.tachidesk.server.user.UserType
@@ -133,26 +127,18 @@ class LibraryInnerJoinTest : GraphQLTest() {
     }
 
     @Test
-    fun `the uncategorised library count starts from the user's rows`() {
+    fun `the uncategorised library count reads the user's rows only`() {
         // The plan text is H2 specific
         Assumptions.assumeTrue(serverConfig.databaseType.value == DatabaseType.H2)
         val lib = library("innerjoin_plan")
         repeat(30) { browsedManga("innerjoin_plan browsed $it") }
 
-        val query =
-            MangaTable
-                .getLibraryWithUserData(lib.userId)
-                .leftJoin(
-                    CategoryMangaTable,
-                    onColumn = { MangaTable.id },
-                    otherColumn = { CategoryMangaTable.manga },
-                    additionalConstraint = { CategoryMangaTable.user eq lib.userId },
-                ).select(MangaTable.id.count())
-                .where { CategoryMangaTable.manga.isNull() }
+        val count = MangaUserTable.manga.count()
+        val query = Category.uncategorizedLibrary(lib.userId, count)
 
         val plan = explain(query)
-        assertFalse("MANGA.tableScan" in plan, "the plan scans every series:\n$plan")
-        assertEquals(1L, transaction { query.single()[MangaTable.id.count()] })
+        assertFalse(Regex("\"PUBLIC\"\\.\"MANGA\"(?!USER)").containsMatchIn(plan), "the plan reads the series rows:\n$plan")
+        assertEquals(1L, transaction { query.single()[count] })
     }
 
     private fun explain(query: Query): String =

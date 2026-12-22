@@ -28,6 +28,7 @@ import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.JavalinSetup
@@ -108,24 +109,19 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val defaultCategoryId = Category.getDefaultCategoryId(userId)!!
-                    val count = MangaTable.id.count()
+                    val count = CategoryMangaTable.id.count()
                     val countByRef =
                         if (ids.contains(defaultCategoryId)) {
-                            MangaTable
-                                .getLibraryWithUserData(userId)
-                                .leftJoin(
-                                    CategoryMangaTable,
-                                    onColumn = { MangaTable.id },
-                                    otherColumn = { CategoryMangaTable.manga },
-                                    additionalConstraint = { CategoryMangaTable.user eq userId },
-                                ).select(count)
-                                .where { CategoryMangaTable.manga.isNull() }
-                                .let { mapOf(defaultCategoryId to it.single()[count].toInt()) }
+                            val uncategorized = MangaUserTable.manga.count()
+                            Category
+                                .uncategorizedLibrary(userId, uncategorized)
+                                .let { mapOf(defaultCategoryId to it.single()[uncategorized].toInt()) }
                         } else {
                             emptyMap()
                         } +
+                            // Every row references a series (cascade), so MANGA and the user's rows would add
+                            // no row to this count, only reads.
                             CategoryMangaTable
-                                .innerJoin(MangaTable.getWithUserData(userId))
                                 .select(CategoryMangaTable.category, count)
                                 .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) }
                                 .groupBy(CategoryMangaTable.category)
