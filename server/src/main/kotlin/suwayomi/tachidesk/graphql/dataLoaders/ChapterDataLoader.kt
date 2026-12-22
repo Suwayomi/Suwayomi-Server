@@ -385,7 +385,8 @@ class HighestNumberedChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterTy
 /**
  * The chapter with the latest [ChapterUserTable.lastReadAt] of each manga, ties going to the highest source order then
  * the lowest id. Given that time in [lastReadAtByMangaId], the user's index on it finds the chapters read then instead
- * of ranking every chapter; mangas never read, or missing from it, are ranked as before.
+ * of ranking every chapter; mangas without any row of the user take their highest source order, mangas never read
+ * or missing from it are ranked as before.
  */
 internal fun lastReadChapterPerManga(
     mangaIds: List<Int>,
@@ -430,8 +431,15 @@ internal fun lastReadChapterPerManga(
                 .where { ChapterTable.id inIds lastReadIds }
                 .associate { it[ChapterTable.manga].value to ChapterType(it) }
         }
-    val unresolved = mangaIds.filterNot { it in lastRead }
-    return lastRead + firstChapterPerManga(unresolved, userId, LAST_READ_ORDER)
+    // Without any row of the user every LAST_READ_AT of the ranking is NULL: it comes down to the chapter order, which
+    // the chapter index gives without joining the user's rows
+    val (untouched, unresolved) =
+        mangaIds
+            .filterNot { it in lastRead }
+            .partition { lastReadAtByMangaId.containsKey(it) && lastReadAtByMangaId[it] == null }
+    return lastRead +
+        firstChapterPerManga(untouched, userId, listOf(ChapterTable.sourceOrder to SortOrder.DESC), rankOnUserData = false) +
+        firstChapterPerManga(unresolved, userId, LAST_READ_ORDER)
 }
 
 private fun unionAllOf(queries: List<Query>): SizedIterable<ResultRow> =

@@ -797,6 +797,8 @@ class ChapterDataLoaderTest : ApplicationTest() {
 
         val lastReadAt = loadChapterStats(mangaIds).map { it.lastReadAt }
         val times = mangaIds.zip(lastReadAt).toMap()
+        // Without a row of the user: taken in chapter order, without the ranking
+        assertEquals(listOf(noRow, otherUser), mangaIds.filter { times[it] == null })
         val (lookedUp, ranked) =
             transaction {
                 lastReadChapterPerManga(mangaIds, 1, times) to
