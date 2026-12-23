@@ -77,6 +77,19 @@ data class ChapterDataClass(
             )
     }
 
+    /**
+     * Whether a refresh fetched other values than [stored] holds in the columns it writes over a chapter already
+     * stored, those taken from the source. Its download state only changes along with them.
+     */
+    internal fun hasSourceChangesFrom(stored: ChapterDataClass): Boolean =
+        name != stored.name ||
+            uploadDate != stored.uploadDate ||
+            chapterNumber != stored.chapterNumber ||
+            scanlator != stored.scanlator ||
+            index != stored.index ||
+            realUrl != stored.realUrl ||
+            memo != stored.memo
+
     @Deprecated("Remove with V1 Api")
     val chapterCount: Int by lazy {
         transaction {
