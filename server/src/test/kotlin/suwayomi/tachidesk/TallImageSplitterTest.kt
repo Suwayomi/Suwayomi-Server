@@ -5,9 +5,18 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.util.Locale
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageTypeSpecifier
+import javax.imageio.ImageWriteParam
+import javax.imageio.ImageWriter
+import javax.imageio.metadata.IIOMetadata
 import javax.imageio.spi.IIORegistry
 import javax.imageio.spi.ImageReaderSpi
+import javax.imageio.spi.ImageWriterSpi
+import javax.imageio.stream.ImageOutputStream
 import kotlin.io.path.createTempDirectory
 import kotlin.math.abs
 import kotlin.math.cos
@@ -313,6 +322,91 @@ class TallImageSplitterTest {
         val output = ByteArrayOutputStream()
         ImageIO.write(image, format, output)
         return output.size()
+    }
+
+    @Test
+    fun splitIfNeededKeepsOnlyThePageWhenWritingAPartFails() {
+        val tmpDir = createTempDirectory("split-test-write-error").toFile()
+        val registry = IIORegistry.getDefaultInstance()
+        val failingWriter = FailingPngWriterSpi()
+        try {
+            ImageIO.write(BufferedImage(90, 1260, BufferedImage.TYPE_INT_RGB), "png", File(tmpDir, "001.png"))
+            registry.registerServiceProvider(failingWriter, ImageWriterSpi::class.java)
+            registry
+                .getServiceProviders(ImageWriterSpi::class.java, false)
+                .asSequence()
+                .toList()
+                .filter { it !== failingWriter && "png" in it.formatNames }
+                .forEach { registry.setOrdering(ImageWriterSpi::class.java, failingWriter, it) }
+
+            TallImageSplitter.splitIfNeeded(tmpDir, "001")
+
+            assertTrue(failingWriter.used, "expected the split to use the failing writer")
+            assertEquals(listOf("001.png"), tmpDir.listFiles()!!.map { it.name })
+        } finally {
+            registry.deregisterServiceProvider(failingWriter)
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    // Writes the start of the file, then fails like a full disk
+    private class FailingPngWriterSpi :
+        ImageWriterSpi(
+            "test",
+            "1",
+            arrayOf("png"),
+            arrayOf("png"),
+            arrayOf("image/png"),
+            "FailingPngWriter",
+            arrayOf(ImageOutputStream::class.java),
+            null,
+            false,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            null,
+            null,
+        ) {
+        var used = false
+
+        override fun canEncodeImage(type: ImageTypeSpecifier) = true
+
+        override fun getDescription(locale: Locale?) = "Fails after the first bytes"
+
+        override fun createWriterInstance(extension: Any?): ImageWriter =
+            object : ImageWriter(this) {
+                override fun getDefaultStreamMetadata(param: ImageWriteParam?) = null
+
+                override fun getDefaultImageMetadata(
+                    imageType: ImageTypeSpecifier?,
+                    param: ImageWriteParam?,
+                ) = null
+
+                override fun convertStreamMetadata(
+                    inData: IIOMetadata?,
+                    param: ImageWriteParam?,
+                ) = null
+
+                override fun convertImageMetadata(
+                    inData: IIOMetadata?,
+                    imageType: ImageTypeSpecifier?,
+                    param: ImageWriteParam?,
+                ) = null
+
+                override fun write(
+                    streamMetadata: IIOMetadata?,
+                    image: IIOImage?,
+                    param: ImageWriteParam?,
+                ) {
+                    used = true
+                    (output as ImageOutputStream).writeInt(42)
+                    throw IOException("disk full")
+                }
+            }
     }
 
     @Test

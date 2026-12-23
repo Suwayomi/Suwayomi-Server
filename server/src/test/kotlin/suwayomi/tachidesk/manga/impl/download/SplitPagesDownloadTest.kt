@@ -126,6 +126,30 @@ class SplitPagesDownloadTest : ApplicationTest() {
         }
     }
 
+    @Test
+    fun aPageWhoseSplitWasInterruptedIsSplitAgain() {
+        val (mangaId, chapterId) = createChapter(pageCount = 1)
+        runBlocking {
+            val (cacheDir, downloadDir) = clearChapterDirs(mangaId, chapterId)
+            // stopped after the first part: the page itself is still there
+            cacheDir.mkdirs()
+            writePng(File(cacheDir, "001.png"), height = 1000)
+            writePng(File(cacheDir, "001.001.png"), height = 333)
+
+            download(mangaId, chapterId, pageCount = 1)
+
+            assertEquals(
+                listOf("001.001", "001.002", "001.003"),
+                downloadDir
+                    .listFiles()
+                    .orEmpty()
+                    .map { it.nameWithoutExtension }
+                    .filter { it.startsWith("001") }
+                    .sorted(),
+            )
+        }
+    }
+
     private val backupFlags =
         BackupFlags(
             includeManga = true,

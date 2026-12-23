@@ -53,6 +53,18 @@ object ImageResponse {
         fileName: String,
     ): Boolean = findFileNameStartingWith(directoryPath, fileName) { SplitPageLayout.isSplitPartOf(it, fileName) } != null
 
+    /** find the page itself, never one of the parts it was split into */
+    fun findWholePage(
+        directoryPath: String,
+        fileName: String,
+    ): String? = findFileNameStartingWith(directoryPath, fileName) { !SplitPageLayout.isSplitPartOf(it, fileName) }
+
+    /** a split deletes the page last, so parts next to it come from a split that didn't finish */
+    fun isReplacedBySplitParts(
+        directoryPath: String,
+        fileName: String,
+    ): Boolean = hasSplitParts(directoryPath, fileName) && findWholePage(directoryPath, fileName) == null
+
     fun getCachedImageResponse(
         cachedFile: String,
         filePath: String,
@@ -82,7 +94,7 @@ object ImageResponse {
             File(saveDir).mkdirs()
 
             // a part of a page a download split isn't the page, so it's never served as one
-            val cachedFile = findFileNameStartingWith(saveDir, fileName) { !SplitPageLayout.isSplitPartOf(it, fileName) }
+            val cachedFile = findWholePage(saveDir, fileName)
             val filePath = "$saveDir/$fileName"
 
             // in case the cached file is a ".tmp" file something went wrong with the previous download, and it has to be downloaded again

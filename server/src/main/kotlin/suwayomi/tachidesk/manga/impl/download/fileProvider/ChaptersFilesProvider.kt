@@ -147,11 +147,11 @@ abstract class ChaptersFilesProvider<Type : FileType>(
             val pageExistsInCacheDownloadFolder = ImageResponse.findFileNameStartingWith(cacheChapterDir, fileName) != null
 
             // A page cached by a live read isn't processed yet, so only skip a cached page once processed.
-            // Split parts only come from the processing, so they mean the page is done even if it isn't marked yet
+            // Split parts that replaced the page only come from the processing, so it's done even if it isn't marked yet
             val pageFullyProcessed =
                 pageExistsInFinalDownloadFolder ||
                     (pageExistsInCacheDownloadFolder && PageCacheCoordinator.isProcessed(cacheChapterDir, fileName)) ||
-                    ImageResponse.hasSplitParts(cacheChapterDir, fileName)
+                    ImageResponse.isReplacedBySplitParts(cacheChapterDir, fileName)
             if (pageFullyProcessed) {
                 continue
             }

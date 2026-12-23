@@ -58,8 +58,10 @@ object TallImageSplitter {
         directory: File,
         fileName: String,
     ) {
-        val originalPath = ImageResponse.findFileNameStartingWith(directory.path, fileName) ?: return
+        val originalPath = ImageResponse.findWholePage(directory.path, fileName) ?: return
         val originalFile = File(originalPath)
+        // left by a split that was interrupted
+        deleteParts(directory, fileName)
 
         try {
             ImageIO.createImageInputStream(originalFile).use { imageInputStream ->
@@ -81,7 +83,6 @@ object TallImageSplitter {
                     val partHeight = height / partCount
                     val splitWriter = prepareWriter(reader.getImageTypes(0).next(), reader, originalFile.extension)
 
-                    val splitFiles = mutableListOf<File>()
                     // set once the reader turns out to decode the whole image whatever the region asked
                     var wholeImage: BufferedImage? = null
                     try {
@@ -119,10 +120,10 @@ object TallImageSplitter {
                                     }
                             val outputImage = if (splitWriter.flattenAlpha) flattenToOpaqueRgb(part) else part
                             writePart(splitWriter, outputImage, splitFile)
-                            splitFiles.add(splitFile)
                         }
                     } catch (e: Exception) {
-                        splitFiles.forEach { it.delete() }
+                        // including the part that was being written
+                        deleteParts(directory, fileName)
                         throw e
                     } finally {
                         splitWriter.writer.dispose()
@@ -136,6 +137,17 @@ object TallImageSplitter {
         } catch (e: Exception) {
             logger.warn(e) { "Failed to split tall image: $originalPath" }
         }
+    }
+
+    private fun deleteParts(
+        directory: File,
+        fileName: String,
+    ) {
+        directory
+            .listFiles()
+            .orEmpty()
+            .filter { SplitPageLayout.isSplitPartOf(it.name, fileName) }
+            .forEach { it.delete() }
     }
 
     private class SplitWriter(
