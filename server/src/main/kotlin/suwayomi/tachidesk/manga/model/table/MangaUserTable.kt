@@ -8,8 +8,10 @@ package suwayomi.tachidesk.manga.model.table
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import org.jetbrains.exposed.v1.core.ReferenceOption
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.leftJoin
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 
@@ -40,4 +42,19 @@ fun MangaTable.getWithUserData(userId: Int) =
         onColumn = { MangaTable.id },
         otherColumn = { MangaUserTable.manga },
         additionalConstraint = { MangaUserTable.user eq userId },
+    )
+
+/**
+ * The user's library series with their user data, for queries that keep library series only.
+ *
+ * The join starts from the user's rows and is inner, so H2 reaches the library through them instead of
+ * scanning every series ever browsed and checking each one's row. Join further tables after this one. Don't
+ * nest it in another join: H2 then reads it, with the outer joins that follow, before the other table.
+ */
+fun MangaTable.getLibraryWithUserData(userId: Int) =
+    MangaUserTable.innerJoin(
+        MangaTable,
+        onColumn = { MangaUserTable.manga },
+        otherColumn = { MangaTable.id },
+        additionalConstraint = { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) },
     )
