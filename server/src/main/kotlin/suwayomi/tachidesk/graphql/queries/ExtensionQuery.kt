@@ -50,10 +50,13 @@ import suwayomi.tachidesk.graphql.server.primitives.greaterNotUnique
 import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.ExtensionNodeList
 import suwayomi.tachidesk.graphql.types.ExtensionType
-import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.hasStoreListing
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.user.UserPermission
+import suwayomi.tachidesk.server.user.hasPermission
 import java.util.concurrent.CompletableFuture
 
 class ExtensionQuery {
@@ -134,8 +137,8 @@ class ExtensionQuery {
         val isInstalled: Boolean? = null,
         val hasUpdate: Boolean? = null,
         val isObsolete: Boolean? = null,
-    ) : HasGetOp<Int> {
-        override fun getOp(value: Int): Op<Boolean>? {
+    ) : HasGetOp<Boolean> {
+        override fun getOp(value: Boolean): Op<Boolean>? {
             val opAnd = OpAnd()
             val (maskedInstalled, maskedHasUpdate, maskedApkName) = maskedExtensionExpressions(value)
             opAnd.eq(storeIndexUrl, ExtensionTable.storeIndexUrl)
@@ -188,8 +191,8 @@ class ExtensionQuery {
         override val and: List<ExtensionFilter>? = null,
         override val or: List<ExtensionFilter>? = null,
         override val not: ExtensionFilter? = null,
-    ) : Filter<ExtensionFilter, Int> {
-        override fun getOpList(value: Int): List<Op<Boolean>> {
+    ) : Filter<ExtensionFilter, Boolean> {
+        override fun getOpList(value: Boolean): List<Op<Boolean>> {
             val (maskedInstalled, maskedHasUpdate, maskedApkName) = maskedExtensionExpressions(value)
             return listOfNotNull(
                 andFilterWithCompareString(ExtensionTable.storeIndexUrl, storeIndexUrl),
@@ -238,15 +241,17 @@ class ExtensionQuery {
         last: Int? = null,
         offset: Int? = null,
     ): ExtensionNodeList {
-        val visibleOp = ExtensionVisibility.extensionOp(userId)
+        val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
         val queryResults =
             transaction {
-                val res = ExtensionTable.selectAll()
+                val res = ExtensionTable.getWithUserData(userId).selectAll()
 
                 res.adjustWhere { ExtensionTable.name neq LocalSource.EXTENSION_NAME }
 
-                res.applyOps(userId, condition, filter)
-                res.andWhere { visibleOp or ExtensionType.hasStoreListingOp() }
+                res.applyOps(canViewPrivate, condition, filter)
+                if (!canViewPrivate) {
+                    res.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                }
 
                 // hide NSFW extensions from users without the NSFW permission
                 // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {
@@ -280,8 +285,7 @@ class ExtensionQuery {
 
         val getAsCursor: (ExtensionType) -> Cursor = (order?.firstOrNull()?.by ?: ExtensionOrderBy.PKG_NAME)::asCursor
 
-        val resultsAsType =
-            ExtensionType.visibleTo(userId, queryResults.results.map { ExtensionType(it) }).filterNotNull()
+        val resultsAsType = queryResults.results.map { ExtensionType(it, canViewPrivate) }
 
         return ExtensionNodeList(
             resultsAsType,
@@ -316,15 +320,18 @@ class ExtensionQuery {
 }
 
 private fun maskedExtensionExpressions(
-    userId: Int,
+    canViewPrivate: Boolean,
 ): Triple<
     ExpressionWithColumnType<Boolean>,
     ExpressionWithColumnType<Boolean>,
     ExpressionWithColumnType<String?>,
 > {
-    val visibleOp = ExtensionVisibility.extensionOp(userId)
-    val maskedInstalled = Case().When(visibleOp, ExtensionTable.isInstalled).Else(booleanLiteral(false))
-    val maskedHasUpdate = Case().When(visibleOp, ExtensionTable.hasUpdate).Else(booleanLiteral(false))
-    val maskedApkName = Case().When(visibleOp, ExtensionTable.apkName).Else(null, ExtensionTable.apkName.columnType)
+    if (canViewPrivate) {
+        return Triple(ExtensionTable.isInstalled, ExtensionTable.hasUpdate, ExtensionTable.apkName)
+    }
+    val maskedInstalled = Case().When(ExtensionTable.isVisibleToUser(), ExtensionTable.isInstalled).Else(booleanLiteral(false))
+    val maskedHasUpdate = Case().When(ExtensionTable.isVisibleToUser(), ExtensionTable.hasUpdate).Else(booleanLiteral(false))
+    val maskedApkName =
+        Case().When(ExtensionTable.isVisibleToUser(), ExtensionTable.apkName).Else(null, ExtensionTable.apkName.columnType)
     return Triple(maskedInstalled, maskedHasUpdate, maskedApkName)
 }

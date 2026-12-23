@@ -13,8 +13,10 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
@@ -31,15 +33,17 @@ import suwayomi.tachidesk.graphql.types.preferenceOf
 import suwayomi.tachidesk.graphql.types.updateFilterList
 import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
 import suwayomi.tachidesk.manga.impl.Source
-import suwayomi.tachidesk.manga.impl.extension.ExtensionVisibility
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
+import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.SourceMetaTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.user.UserPermission
+import suwayomi.tachidesk.server.user.hasPermission
 import java.util.concurrent.CompletableFuture
 
 class SourceMutation {
@@ -81,12 +85,15 @@ class SourceMutation {
     @RequireAuth
     fun deleteSourceMeta(
         @GraphQLIgnore
+        permissions: List<UserPermission>,
+        @GraphQLIgnore
         userId: Int,
         input: DeleteSourceMetaInput,
     ): CompletableFuture<DeleteSourceMetaPayload?> {
         val (clientMutationId, sourceId, key) = input
 
         return future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             val (meta, source) =
                 suspendTransaction {
                     val meta =
@@ -104,10 +111,17 @@ class SourceMutation {
                             (SourceMetaTable.key eq key)
                     }
 
-                    val source =
-                        SourceTable
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .innerJoin(SourceTable)
                             .selectAll()
-                            .where { (SourceTable.id eq sourceId) and ExtensionVisibility.sourceOp(userId) }
+                            .where { SourceTable.id eq sourceId }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() }
+                    }
+                    val source =
+                        query
                             .firstOrNull()
                             ?.let { SourceType(it) }
 
@@ -141,12 +155,15 @@ class SourceMutation {
     @RequireAuth
     fun setSourceMetas(
         @GraphQLIgnore
+        permissions: List<UserPermission>,
+        @GraphQLIgnore
         userId: Int,
         input: SetSourceMetasInput,
     ): CompletableFuture<SetSourceMetasPayload?> {
         val (clientMutationId, items) = input
 
         return future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             val metaBySourceId =
                 items
                     .flatMap { item ->
@@ -170,10 +187,17 @@ class SourceMutation {
                                     (SourceMetaTable.key inList allMetaKeys)
                             }.map { SourceMetaType(it) }
 
-                    val sources =
-                        SourceTable
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .innerJoin(SourceTable)
                             .selectAll()
-                            .where { (SourceTable.id inList allSourceIds) and ExtensionVisibility.sourceOp(userId) }
+                            .where { SourceTable.id inList allSourceIds }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() }
+                    }
+                    val sources =
+                        query
                             .mapNotNull { SourceType(it) }
                             .distinctBy { it.id }
 
@@ -204,12 +228,15 @@ class SourceMutation {
     @RequireAuth
     fun deleteSourceMetas(
         @GraphQLIgnore
+        permissions: List<UserPermission>,
+        @GraphQLIgnore
         userId: Int,
         input: DeleteSourceMetasInput,
     ): CompletableFuture<DeleteSourceMetasPayload?> {
         val (clientMutationId, items) = input
 
         return future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             items.forEach { item ->
                 require(!item.keys.isNullOrEmpty() || !item.prefixes.isNullOrEmpty()) {
                     "Either 'keys' or 'prefixes' must be provided for each item"
@@ -256,9 +283,16 @@ class SourceMutation {
 
             val sources =
                 suspendTransaction {
-                    SourceTable
-                        .selectAll()
-                        .where { (SourceTable.id inList allSourceIds) and ExtensionVisibility.sourceOp(userId) }
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .innerJoin(SourceTable)
+                            .selectAll()
+                            .where { SourceTable.id inList allSourceIds }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() }
+                    }
+                    query
                         .mapNotNull { SourceType(it) }
                         .distinctBy { it.id }
                 }
@@ -299,6 +333,7 @@ class SourceMutation {
         val (clientMutationId, sourceId, type, page, query, filters) = input
 
         return future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             val isSourceNsfw =
                 transaction {
                     SourceTable
@@ -313,7 +348,7 @@ class SourceMutation {
             //     throw ForbiddenException()
             // }
 
-            val source = sourceId.takeIf { ExtensionVisibility.canSeeSource(userId, it) }?.let { GetSource.getSourceOrNull(it) }!!
+            val source = sourceId.takeIf { Source.isVisible(userId, canViewPrivate, it) }?.let { GetSource.getSourceOrNull(it) }!!
             val mangasPage =
                 when (type) {
                     FetchSourceMangaType.SEARCH -> {
@@ -380,13 +415,16 @@ class SourceMutation {
     @RequirePermissions(UserPermission.MANAGE_SOURCE_PREFERENCES)
     fun updateSourcePreference(
         @GraphQLIgnore
+        permissions: List<UserPermission>,
+        @GraphQLIgnore
         userId: Int,
         input: UpdateSourcePreferenceInput,
     ): CompletableFuture<UpdateSourcePreferencePayload?> {
         val (clientMutationId, sourceId, change) = input
 
         return future {
-            Source.setSourcePreference(userId, sourceId, change.position, "") { preference ->
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
+            Source.setSourcePreference(userId, canViewPrivate, sourceId, change.position, "") { preference ->
                 when (preference) {
                     is SwitchPreferenceCompat -> change.switchState
                     is CheckBoxPreference -> change.checkBoxState

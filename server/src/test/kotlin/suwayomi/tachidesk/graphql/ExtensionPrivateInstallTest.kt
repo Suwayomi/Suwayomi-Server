@@ -9,7 +9,6 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.global.model.table.UserAccountTable
-import suwayomi.tachidesk.global.model.table.UserPermissionsTable
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
@@ -141,16 +140,6 @@ class ExtensionPrivateInstallTest : GraphQLTest() {
             assertFalse(state().second)
             assertEquals(listOf(holder), holds(state().third))
             assertEquals(true, query(user, "extensions", "pkgName isInstalled").first { it["pkgName"] == PKG_NAME }["isInstalled"])
-
-            transaction {
-                UserPermissionsTable.insert {
-                    it[UserPermissionsTable.user] = other
-                    it[UserPermissionsTable.permission] = UserPermission.VIEW_PRIVATE_EXTENSIONS.name
-                }
-            }
-            val visible = query(user, "extensions", "pkgName isInstalled").first { it["pkgName"] == PKG_NAME }
-            assertEquals(true, visible["isInstalled"])
-            assertTrue(SOURCE_ID.toString() in query(user, "sources", "id").map { it["id"].toString() })
         } finally {
             GetSource.unregisterSource(SOURCE_ID)
             clean()
@@ -178,6 +167,18 @@ class ExtensionPrivateInstallTest : GraphQLTest() {
             assertTrue(state().first)
             assertTrue(state().second)
             assertEquals(listOf(b), holds(id))
+
+            val ownerNode = query(userB, "extensions", "pkgName user { isPrivateOwner }").first { it["pkgName"] == PKG_NAME }
+            assertEquals(true, (ownerNode["user"] as Map<*, *>)["isPrivateOwner"])
+
+            val c = createTestUser("privext_c")
+            val userC = UserType.User(c, listOf(UserPermission.INSTALL_EXTENSIONS, UserPermission.VIEW_PRIVATE_EXTENSIONS))
+            val viewerNode = query(userC, "extensions", "pkgName user { isPrivateOwner }").first { it["pkgName"] == PKG_NAME }
+            assertEquals(false, (viewerNode["user"] as Map<*, *>)["isPrivateOwner"])
+
+            update(userB, mapOf("install" to true, "installPrivately" to false)).assertNoErrors()
+            val publicNode = query(userB, "extensions", "pkgName user { isPrivateOwner }").first { it["pkgName"] == PKG_NAME }
+            assertEquals(false, (publicNode["user"] as Map<*, *>)["isPrivateOwner"])
 
             update(patch = mapOf("uninstall" to true)).assertNoErrors()
             assertFalse(state().first)

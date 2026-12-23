@@ -28,6 +28,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -39,7 +40,6 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 import suwayomi.tachidesk.global.model.table.UserAccountTable
-import suwayomi.tachidesk.graphql.types.ExtensionType
 import suwayomi.tachidesk.manga.impl.util.AndroidManifestParser
 import suwayomi.tachidesk.manga.impl.util.PackageTools
 import suwayomi.tachidesk.manga.impl.util.PackageTools.EXTENSION_FEATURE
@@ -62,6 +62,9 @@ import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.ExtensionUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.manga.model.table.StubSourceTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.hasStoreListing
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.database.dbSuspendTransaction
 import suwayomi.tachidesk.server.database.dbTransaction
@@ -129,7 +132,11 @@ object Extension {
 
         return when {
             jarUrl != null -> {
-                installExtension(isUpdate = isUpdate, userId = userId, installPrivately = installPrivately) {
+                installExtension(
+                    isUpdate = isUpdate,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                ) {
                     val jar = fetchExtensionFile(jarUrl)
                     val manifest = extractAndParseAndroidManifest(jar)
                     ExtensionPackage.Jar(jar, manifest)
@@ -137,7 +144,11 @@ object Extension {
             }
 
             apkUrl != null -> {
-                installExtension(isUpdate = isUpdate, userId = userId, installPrivately = installPrivately) {
+                installExtension(
+                    isUpdate = isUpdate,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                ) {
                     val apk = fetchExtensionFile(apkUrl)
                     val packageInfo = getPackageInfo(apk)
                     ExtensionPackage.Apk(apk, packageInfo)
@@ -216,10 +227,16 @@ object Extension {
         extensionName: String,
         userId: Int? = null,
         installPrivately: Boolean = false,
+        canViewPrivate: Boolean = false,
     ): String =
         when {
             extensionName.endsWith(".jar") -> {
-                installExtension(isExternal = true, userId = userId, installPrivately = installPrivately) {
+                installExtension(
+                    isExternal = true,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                    canViewPrivate = canViewPrivate,
+                ) {
                     val jar = copyToExtensionsRoot(inputStream, extensionName)
                     val manifest = extractAndParseAndroidManifest(jar)
                     ExtensionPackage.Jar(jar, manifest)
@@ -227,7 +244,12 @@ object Extension {
             }
 
             extensionName.endsWith(".apk") -> {
-                installExtension(isExternal = true, userId = userId, installPrivately = installPrivately) {
+                installExtension(
+                    isExternal = true,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                    canViewPrivate = canViewPrivate,
+                ) {
                     val apk = copyToExtensionsRoot(inputStream, extensionName)
                     val packageInfo = getPackageInfo(apk)
                     ExtensionPackage.Apk(apk, packageInfo)
@@ -427,6 +449,7 @@ object Extension {
         isUpdate: Boolean = false,
         userId: Int? = null,
         installPrivately: Boolean = false,
+        canViewPrivate: Boolean = false,
         fetchPackage: suspend () -> ExtensionPackage,
     ): String {
         val extPackage = fetchPackage()
@@ -470,13 +493,17 @@ object Extension {
         }
 
         if (extension != null && isInstalled && userId != null) {
-            val visibleOp = ExtensionVisibility.extensionOp(userId) or ExtensionType.hasStoreListingOp()
             val visible =
                 transaction {
-                    ExtensionTable
-                        .select(ExtensionTable.id)
-                        .where { (ExtensionTable.pkgName eq pkgName) and visibleOp }
-                        .count() > 0
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .select(ExtensionTable.id)
+                            .where { ExtensionTable.pkgName eq pkgName }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                    }
+                    query.count() > 0
                 }
             if (!visible) {
                 extPackage.file.deleteExisting()
