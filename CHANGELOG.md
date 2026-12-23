@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Syncyomi**) Report chapters a source dropped to SyncYomi
 - (**Syncyomi**) Send library removals and history-only changes to SyncYomi
 - (**Thumbnails**) Refresh the thumbnail URL when its host is unreachable
+- (**Thumbnails**) Change `thumbnailUrlLastFetched` only when the cover changed, so clients stop downloading every cover again after an update
 - (**Tracker**) Fix the possibility of attempting to insert multiple track searches
 - (**TrayIcon**) Use DorkBox OS 1.11 to restore tray menus on localized Windows
 - (**WebUI/API**) Fix server info queries failing when WebUI serving is disabled and no local WebUI version is installed
