@@ -38,6 +38,8 @@ internal class MergeRequest(
     val cursor: Long,
     val full: Boolean,
     val deletedCategories: Set<String> = emptySet(),
+    val knownFields: String? = null,
+    val knownTrackers: String? = null,
 )
 
 internal class MergeAnswer(
@@ -81,6 +83,21 @@ internal class SyncYomiApi(
             answer.code == HttpStatus.NOT_FOUND.code -> Capabilities(supportsV2 = false)
             answer.isRedirect -> throw SyncYomiException(REDIRECT_MESSAGE, answer.code)
             else -> throw SyncYomiException("Failed to probe server capabilities: ${answer.code}", answer.code)
+        }
+    }
+
+    /** Null when the answer cannot be read, which is not the same as a server without the features. */
+    suspend fun features(): ServerFeatures? {
+        val answer =
+            http.send(
+                GET(url = "$host/api/sync/v2/capabilities", headers = baseHeaders().build()),
+                CAPABILITIES_CALL_TIMEOUT,
+                truncateAt = BODY_LIMIT_BYTES + 1,
+            )
+        return when (answer.code) {
+            HttpStatus.OK.code -> answer.takeUnless { it.body.size > BODY_LIMIT_BYTES }?.text()?.let(::serverFeatures)
+            HttpStatus.NOT_FOUND.code -> ServerFeatures(emptySet(), mergesTrackers = false)
+            else -> null
         }
     }
 
@@ -135,6 +152,8 @@ internal class SyncYomiApi(
         if (request.deletedCategories.isNotEmpty()) {
             headers.add("X-Sync-Deleted-Categories", request.deletedCategories.joinToString(","))
         }
+        request.knownFields?.let { headers.add(KNOWN_FIELDS_HEADER, it) }
+        request.knownTrackers?.let { headers.add(KNOWN_TRACKERS_HEADER, it) }
 
         val answer =
             http.send(
