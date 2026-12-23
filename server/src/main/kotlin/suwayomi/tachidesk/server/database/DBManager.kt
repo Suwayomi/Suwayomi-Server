@@ -28,6 +28,8 @@ import suwayomi.tachidesk.server.util.ExitCode
 import suwayomi.tachidesk.server.util.shutdownApp
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.sql.Connection
+import java.sql.DriverManager
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,7 +56,7 @@ object DBManager {
                     }
 
                     DatabaseType.H2 -> {
-                        jdbcUrl = "jdbc:h2:${applicationDirs.dataRoot}/database"
+                        jdbcUrl = h2JdbcUrl(applicationDirs.dataRoot)
                         driverClassName = "org.h2.Driver"
                         // H2 specific optimizations
                         addDataSourceProperty("cachePrepStmts", "true")
@@ -87,6 +89,10 @@ object DBManager {
 
         // Close the existing pool if any
         shutdown()
+
+        if (serverConfig.databaseType.value == DatabaseType.H2) {
+            storeH2CacheSize(h2JdbcUrl(Injekt.get<ApplicationDirs>().dataRoot), serverConfig.h2CacheSizeMb.value)
+        }
 
         val dbConfig =
             DatabaseConfig {
@@ -121,7 +127,7 @@ object DBManager {
 
                 DatabaseType.H2 -> {
                     Database.connect(
-                        "jdbc:h2:${Injekt.get<ApplicationDirs>().dataRoot}/database",
+                        h2JdbcUrl(Injekt.get<ApplicationDirs>().dataRoot),
                         "org.h2.Driver",
                         databaseConfig = dbConfig,
                     )
@@ -143,6 +149,45 @@ object DBManager {
         }
 
     val format = Json { prettyPrint = false }
+
+    fun h2JdbcUrl(dataRoot: String): String = "jdbc:h2:$dataRoot/database"
+
+    /**
+     * Stores a positive [cacheSizeMb] as H2's page cache size, once, before the pool opens; 0 leaves the stored
+     * size alone. H2 keeps CACHE_SIZE in the database, so it holds for every later connection.
+     *
+     * It must not go in the URL: H2 runs URL settings again on each new connection, and setting the cache size
+     * empties the cache, so the pool's connection turnover threw the warm cache away every few minutes.
+     */
+    fun storeH2CacheSize(
+        url: String,
+        cacheSizeMb: Int,
+    ) {
+        if (cacheSizeMb <= 0) return
+        try {
+            DriverManager.getConnection(url).use { applyH2CacheSize(it, cacheSizeMb) }
+        } catch (e: Exception) {
+            logger.warn(e) { "Could not set the H2 cache size to $cacheSizeMb MB" }
+        }
+    }
+
+    /** Sets CACHE_SIZE only when it differs from the stored value, since setting it empties the cache. */
+    fun applyH2CacheSize(
+        connection: Connection,
+        cacheSizeMb: Int,
+    ) {
+        val wantedKb = cacheSizeMb * 1024
+        connection.createStatement().use { statement ->
+            val storedKb =
+                statement
+                    .executeQuery("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'CACHE_SIZE'")
+                    .use { rows -> if (rows.next()) rows.getString(1).toIntOrNull() else null }
+            if (storedKb != wantedKb) {
+                statement.execute("SET CACHE_SIZE $wantedKb")
+                logger.info { "H2 cache size set to $cacheSizeMb MB (was ${storedKb?.let { "${it / 1024} MB" } ?: "unset"})" }
+            }
+        }
+    }
 }
 
 private val logger = KotlinLogging.logger {}
