@@ -301,7 +301,7 @@ server.syncInterval = "0s"
 - `server.syncYomiApiKey` API key to authenticate with SyncYomi. You must use the same API key in both Suwayomi and SyncYomi. **Deprecated:** now per-user.
 - `server.syncDataManga` enables syncing manga. **Deprecated:** now per-user.
 - `server.syncDataChapters` enables syncing chapters. **Deprecated:** now per-user.
-- `server.syncDataTracking` enables syncing tracking data. **Deprecated:** now per-user.
+- `server.syncDataTracking` enables syncing tracking data. A SyncYomi server that keeps the fields a client does not handle only sends tracking to Suwayomi; tracking changed in Suwayomi stays local. **Deprecated:** now per-user.
 - `server.syncDataHistory` enables syncing reading history. **Deprecated:** now per-user.
 - `server.syncDataCategories` enables syncing categories. **Deprecated:** now per-user.
 - `server.syncInterval` interval between automatic sync operations. Use `0s` to disable. **Deprecated:** now per-user.
