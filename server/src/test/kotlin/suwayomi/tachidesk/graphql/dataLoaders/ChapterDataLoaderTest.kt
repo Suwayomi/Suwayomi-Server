@@ -8,7 +8,11 @@ package suwayomi.tachidesk.graphql.dataLoaders
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import graphql.GraphQLContext
 import kotlinx.serialization.json.JsonObject
+import org.dataloader.DataLoader
+import org.dataloader.DataLoaderFactory
+import org.dataloader.DataLoaderRegistry
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
@@ -31,10 +35,13 @@ import suwayomi.tachidesk.manga.impl.util.lang.EMPTY
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.server.JavalinSetup
+import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.ApplicationTest
 import suwayomi.tachidesk.test.clearTables
 import suwayomi.tachidesk.test.createLibraryManga
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 
 class ChapterDataLoaderTest : ApplicationTest() {
     private val createdUserIds = mutableListOf<Int>()
@@ -690,6 +697,173 @@ class ChapterDataLoaderTest : ApplicationTest() {
         return values.join()
     }
 
+    // -- Chapter stats: counts, last read time and their reuse --
+
+    @Test
+    fun `stats - count the chapters and take the user's last read time`() {
+        val secondUserId = createUser("chapter-stats-user")
+        val read = createLibraryManga("Read")
+        insertChapter(read, "Ch 1", 1, read = true, lastReadAt = 100L)
+        val chapter2 = insertChapter(read, "Ch 2", 2, lastReadAt = 300L)
+        insertChapter(read, "Ch 3", 3, userId = null)
+        insertChapterUser(chapter2, secondUserId, lastReadAt = 900L)
+        val neverRead = createLibraryManga("Never read")
+        insertChapter(neverRead, "Ch 1", 1, userId = null)
+        val empty = createLibraryManga("Empty")
+
+        val stats = loadChapterStats(listOf(read, neverRead, empty))
+
+        assertEquals(listOf(3, 1, 0), stats.map { it.chapterCount })
+        assertEquals(listOf(2, 1, 0), stats.map { it.unreadCount })
+        assertEquals(listOf(300L, null, null), stats.map { it.lastReadAt })
+    }
+
+    @Test
+    fun `count - reuses the stats this request already asked for`() {
+        val withStats = createLibraryManga("With stats")
+        insertChapter(withStats, "Ch 1", 1)
+        val withoutStats = createLibraryManga("Without stats")
+        insertChapter(withoutStats, "Ch 1", 1)
+        insertChapter(withoutStats, "Ch 2", 2)
+        // Stats that don't match the rows tell which source the count came from
+        val context = contextWithStats { MangaChapterStats.NONE.copy(chapterCount = 42) }
+        val statsLoader = context.statsLoader()
+        val countLoader = ChapterCountForMangaDataLoader().getDataLoader(context)
+
+        statsLoader.load(withStats)
+        val counts = countLoader.loadMany(listOf(withStats, withoutStats))
+        countLoader.dispatch()
+
+        assertEquals(listOf(42, 2), counts.join())
+    }
+
+    @Test
+    fun `lastRead - looks up the chapter read at the stats' last read time`() {
+        val mangaId = createLibraryManga("Looked up")
+        insertChapter(mangaId, "Ch 1", 1, lastReadAt = 100L)
+        insertChapter(mangaId, "Ch 2", 2, lastReadAt = 300L)
+        // An older time than the rows hold: only the lookup would pick Ch 1
+        val context = contextWithStats { MangaChapterStats.NONE.copy(lastReadAt = 100L) }
+        val lastReadLoader = LastReadChapterForMangaDataLoader().getDataLoader(context)
+
+        val chapter = lastReadLoader.load(mangaId)
+        lastReadLoader.dispatch()
+
+        assertEquals("Ch 1", chapter.join()?.name)
+    }
+
+    @Test
+    fun `lastRead - the real stats give the same chapter as the ranking`() {
+        val mangaId = createLibraryManga("Real stats")
+        insertChapter(mangaId, "Ch 1", 1, lastReadAt = 100L)
+        insertChapter(mangaId, "Ch 2", 2, lastReadAt = 300L)
+        insertChapter(mangaId, "Ch 3", 3, lastReadAt = 200L)
+        val context = contextWith(CHAPTER_STATS to ChapterFlagCountForMangaDataLoader().getDataLoader(adminContext()))
+        val lastReadLoader = LastReadChapterForMangaDataLoader().getDataLoader(context)
+
+        val chapter = lastReadLoader.load(mangaId)
+        lastReadLoader.dispatch()
+
+        assertEquals("Ch 2", chapter.join()?.name)
+    }
+
+    @Test
+    fun `lastReadChapterPerManga - matches the ranking`() {
+        val secondUserId = createUser("last-read-lookup")
+        // The latest time, a tie on it broken by the highest source order
+        val tie = createLibraryManga("Tie")
+        insertChapter(tie, "Ch 1", 1, lastReadAt = 100L)
+        insertChapter(tie, "Ch 2", 2, lastReadAt = 300L)
+        insertChapter(tie, "Ch 3", 3, lastReadAt = 300L)
+        insertChapter(tie, "Ch 4", 4, lastReadAt = 200L)
+        // Another manga read at the same time as Tie's older chapter
+        val sameTime = createLibraryManga("Same time")
+        insertChapter(sameTime, "Ch 1", 1, lastReadAt = 300L)
+        insertChapter(sameTime, "Ch 2", 2, lastReadAt = 100L)
+        // Rows never read, and no row at all: no time to look up
+        val zero = createLibraryManga("Zero")
+        insertChapter(zero, "Ch 1", 1)
+        insertChapter(zero, "Ch 2", 2)
+        insertChapter(zero, "Ch 3", 3, userId = null)
+        val noRow = createLibraryManga("No row")
+        insertChapter(noRow, "Ch 1", 1, userId = null)
+        insertChapter(noRow, "Ch 2", 2, userId = null)
+        // Only another user read it
+        val otherUser = createLibraryManga("Other user")
+        val otherUsersChapter = insertChapter(otherUser, "Ch 1", 1, userId = null)
+        insertChapter(otherUser, "Ch 2", 2, userId = null)
+        insertChapterUser(otherUsersChapter, secondUserId, lastReadAt = 500L)
+        val mangaIds = listOf(tie, sameTime, zero, noRow, otherUser)
+
+        val lastReadAt = loadChapterStats(mangaIds).map { it.lastReadAt }
+        val times = mangaIds.zip(lastReadAt).toMap()
+        // Without a row of the user: taken in chapter order, without the ranking
+        assertEquals(listOf(noRow, otherUser), mangaIds.filter { times[it] == null })
+        val (lookedUp, ranked) =
+            transaction {
+                lastReadChapterPerManga(mangaIds, 1, times) to
+                    firstChapterPerManga(mangaIds, 1, lastReadOrder)
+            }
+        // One lookup a statement: each statement holds a single lookup, no UNION
+        val oneByOne = transaction { lastReadChapterPerManga(mangaIds, 1, times, lookupsPerStatement = 1) }
+
+        assertEquals(ranked.mapValues { it.value.id }, lookedUp.mapValues { it.value.id })
+        assertEquals(lookedUp.mapValues { it.value.id }, oneByOne.mapValues { it.value.id })
+        assertEquals(
+            listOf("Ch 3", "Ch 1", "Ch 2", "Ch 2", "Ch 2"),
+            mangaIds.map { lookedUp[it]?.name },
+        )
+    }
+
+    @Test
+    fun `lastReadChapterPerManga - ranks the mangas without a usable time`() {
+        val mangaId = createLibraryManga("Stale")
+        insertChapter(mangaId, "Ch 1", 1, lastReadAt = 100L)
+        insertChapter(mangaId, "Ch 2", 2, lastReadAt = 300L)
+
+        val result =
+            transaction {
+                // Missing, and a time no chapter holds anymore (deleted since)
+                lastReadChapterPerManga(listOf(mangaId), 1, emptyMap()) to
+                    lastReadChapterPerManga(listOf(mangaId), 1, mapOf(mangaId to 999L))
+            }
+
+        assertEquals("Ch 2", result.first[mangaId]?.name)
+        assertEquals("Ch 2", result.second[mangaId]?.name)
+    }
+
+    private val lastReadOrder =
+        listOf(
+            ChapterUserTable.lastReadAt to SortOrder.DESC_NULLS_LAST,
+            ChapterTable.sourceOrder to SortOrder.DESC,
+        )
+
+    private fun adminContext(): GraphQLContext = mapOf(JavalinSetup.Attribute.TachideskUser to UserType.Admin(1)).toGraphQLContext()
+
+    private fun contextWith(vararg loaders: Pair<String, DataLoader<*, *>>): GraphQLContext {
+        val registry = DataLoaderRegistry()
+        loaders.forEach { (name, loader) -> registry.register(name, loader) }
+        return adminContext().put(DataLoaderRegistry::class, registry)
+    }
+
+    private fun contextWithStats(stats: (mangaId: Int) -> MangaChapterStats): GraphQLContext =
+        contextWith(
+            CHAPTER_STATS to
+                DataLoaderFactory.newDataLoader<Int, MangaChapterStats> { ids ->
+                    CompletableFuture.completedFuture(ids.map(stats))
+                },
+        )
+
+    private fun GraphQLContext.statsLoader(): DataLoader<Int, MangaChapterStats> =
+        get<DataLoaderRegistry>(DataLoaderRegistry::class)!!.getDataLoader(CHAPTER_STATS)!!
+
+    private fun loadChapterStats(mangaIds: List<Int>): List<MangaChapterStats> {
+        val dataLoader = ChapterFlagCountForMangaDataLoader().getDataLoader(adminContext())
+        val values = dataLoader.loadMany(mangaIds)
+        dataLoader.dispatch()
+        return values.join()
+    }
+
     @Test
     fun `stays fast on H2 with many chapters`() {
         val mangaIds = (1..SCALE_MANGAS).map { createLibraryManga("Scale $it") }
@@ -722,6 +896,7 @@ class ChapterDataLoaderTest : ApplicationTest() {
     }
 
     private companion object {
+        const val CHAPTER_STATS = "ChapterFlagCountForMangaDataLoader"
         const val SCALE_MANGAS = 40
         const val SCALE_CHAPTERS_PER_MANGA = 50
     }
