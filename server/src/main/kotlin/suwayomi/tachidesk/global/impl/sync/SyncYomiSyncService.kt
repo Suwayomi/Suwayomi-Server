@@ -54,6 +54,7 @@ object SyncYomiSyncService {
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
+        val fullRequested: Boolean = false,
     )
 
     private const val DEVICE_NAME = "Suwayomi Server"
@@ -172,7 +173,7 @@ object SyncYomiSyncService {
         syncPreferences
             .edit()
             .putLong("${PREF_CURSOR}_$userId", answer.cursor)
-            .putBoolean("${PREF_FULL_REQUESTED}_$userId", answer.fullRequested)
+            .putBoolean("${PREF_FULL_REQUESTED}_$userId", true)
             .apply()
         synchronized(pendingDeletionsLock) {
             syncPreferences
@@ -186,7 +187,7 @@ object SyncYomiSyncService {
         logger.debug { "SyncYomi v2 merge done: cursor=${answer.cursor} changed=${answer.changed} fullRequested=${answer.fullRequested}" }
 
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
-        return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
+        return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true, fullRequested = answer.fullRequested)
     }
 
     suspend fun needsFullSync(userId: Int): Boolean {
@@ -210,6 +211,13 @@ object SyncYomiSyncService {
             .apply()
         logger.info { "SyncYomi server supports protocol v2: $supported" }
         return supported
+    }
+
+    internal fun setFullSyncRequested(
+        userId: Int,
+        requested: Boolean,
+    ) {
+        syncPreferences.edit().putBoolean("${PREF_FULL_REQUESTED}_$userId", requested).apply()
     }
 
     fun syncCursor(userId: Int): Long = syncPreferences.getLong("${PREF_CURSOR}_$userId", 0L)
