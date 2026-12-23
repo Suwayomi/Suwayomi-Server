@@ -161,7 +161,7 @@ object SyncYomiSyncService {
         val answer =
             try {
                 api.merge(
-                    MergeRequest(backup, syncCursor(userId), full, deletedCategories = pendingDeleted),
+                    MergeRequest(backup.withoutUnnamedSources(), syncCursor(userId), full, deletedCategories = pendingDeleted),
                     onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
                 )
             } catch (e: SyncYomiException) {
@@ -188,6 +188,9 @@ object SyncYomiSyncService {
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
         return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
     }
+
+    /** A source has no name only when its extension is not installed here, and uploading it would replace the name another device gave. */
+    private fun Backup.withoutUnnamedSources() = copy(backupSources = backupSources.filter { it.name.isNotEmpty() })
 
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
@@ -722,6 +725,11 @@ object SyncYomiSyncService {
 
                     remoteSource != null && localSource == null -> {
                         logger.debug { "Using remote source: ${remoteSource.name}." }
+                        remoteSource
+                    }
+
+                    localSource?.name.isNullOrEmpty() -> {
+                        logger.debug { "Local source $sourceId has no name. Keeping remote." }
                         remoteSource
                     }
 
