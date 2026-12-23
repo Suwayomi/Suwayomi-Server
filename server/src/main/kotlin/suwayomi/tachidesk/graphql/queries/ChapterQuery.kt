@@ -34,6 +34,7 @@ import suwayomi.tachidesk.graphql.queries.filter.andFilterWithCompareString
 import suwayomi.tachidesk.graphql.queries.filter.applyOps
 import suwayomi.tachidesk.graphql.queries.filter.coalesceDefault
 import suwayomi.tachidesk.graphql.server.primitives.Cursor
+import suwayomi.tachidesk.graphql.server.primitives.IndexOrder
 import suwayomi.tachidesk.graphql.server.primitives.Order
 import suwayomi.tachidesk.graphql.server.primitives.OrderBy
 import suwayomi.tachidesk.graphql.server.primitives.PageInfo
@@ -50,6 +51,7 @@ import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.selectReadAfter
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -58,6 +60,17 @@ import java.util.concurrent.CompletableFuture
  * - Get page list?
  */
 class ChapterQuery {
+    companion object {
+        private val HISTORY_SORT = listOf(ChapterOrderBy.LAST_READ_AT, ChapterOrderBy.ID)
+
+        /** The (user_id, last_read_at DESC, chapter) index, for chapters sorted by [HISTORY_SORT] */
+        internal val historyOrder =
+            IndexOrder(
+                prefix = ChapterUserTable.user,
+                substitutes = mapOf(ChapterTable.id to ChapterUserTable.chapter),
+            )
+    }
+
     @RequireAuth
     fun chapter(
         dataFetchingEnvironment: DataFetchingEnvironment,
@@ -202,6 +215,9 @@ class ChapterQuery {
             )
 
         fun getLibraryOp() = andFilterWithCompare(MangaUserTable.inLibrary, inLibrary)
+
+        /** A date every match was read after, or null when chapters without a read date can match. */
+        fun getReadAfter(): Long? = lastReadAt?.greaterThan?.takeIf { it >= 0 && or.isNullOrEmpty() }
     }
 
     @RequireAuth
@@ -230,7 +246,13 @@ class ChapterQuery {
     ): ChapterNodeList {
         val queryResults =
             transaction {
-                val res = ChapterTable.getWithUserData(userId).selectAll()
+                val readAfter = filter?.getReadAfter()
+                val res =
+                    if (readAfter != null) {
+                        ChapterTable.selectReadAfter(userId, readAfter)
+                    } else {
+                        ChapterTable.getWithUserData(userId).selectAll()
+                    }
 
                 val libraryOp = filter?.getLibraryOp()
                 if (libraryOp != null) {
@@ -253,6 +275,7 @@ class ChapterQuery {
                         last,
                         ChapterTable.id,
                         PaginationNeeds.of(dataFetchingEnvironment),
+                        index = historyOrder.takeIf { readAfter != null && actualSort.map { it.by } == HISTORY_SORT },
                     )
 
                 res.applyBeforeAfter(

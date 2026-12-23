@@ -77,14 +77,32 @@ fun <T> Query.applyBeforeAfter(
     }
 }
 
+/**
+ * Names the columns of an index in a sort that gives the same order without them. H2 only walks an index (and stops
+ * at the limit) when the sort starts with all of its columns.
+ *
+ * @param prefix leading column of the index, which the query pins to a single value. Ascending in the index, while the
+ * first sort is descending in it.
+ * @param substitutes columns to sort by instead of the requested ones they are always equal to
+ */
+data class IndexOrder(
+    val prefix: Column<*>,
+    val substitutes: Map<Column<*>, Column<*>>,
+)
+
 fun <T : OrderBy<*>, Id : Any> Query.applySort(
     sort: List<Order<T>>,
     before: Id?,
     last: Id?,
     reverse: Boolean = false,
+    index: IndexOrder? = null,
 ): Query {
+    if (index != null && sort.isNotEmpty()) {
+        val firstType = sort.first().byType.maybeSwap(last ?: before)
+        this.orderBy(index.prefix to if (reverse) firstType else firstType.reversed())
+    }
     sort.forEach { order ->
-        val orderByColumn = order.by.column
+        val orderByColumn = index?.substitutes?.get(order.by.column) ?: order.by.column
         val orderType = order.byType.maybeSwap(last ?: before)
 
         val finalOrderType =
@@ -134,11 +152,12 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
     before: Cursor?,
     last: Int?,
     needs: PaginationNeeds,
+    index: IndexOrder? = null,
     selectValue: (resultRow: ResultRow?) -> V?,
 ): PaginationInfo<V> {
     val baseQuery = this.copy()
 
-    this.applySort(sort, before, last)
+    this.applySort(sort, before, last, index = index)
 
     return PaginationInfo(
         total = if (needs.total) baseQuery.count() else 0,
@@ -146,7 +165,7 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
             if (needs.bounds) {
                 baseQuery
                     .copy()
-                    .applySort(sort, before, last)
+                    .applySort(sort, before, last, index = index)
                     .limit(1)
                     .firstOrNull()
                     ?.let(selectValue)
@@ -157,7 +176,7 @@ fun <T : OrderBy<*>, V : Any> Query.applySortAndGetPaginationInfo(
             if (needs.bounds) {
                 baseQuery
                     .copy()
-                    .applySort(sort, before, last, true)
+                    .applySort(sort, before, last, true, index)
                     .limit(1)
                     .firstOrNull()
                     ?.let(selectValue)
@@ -173,7 +192,8 @@ fun <T : OrderBy<*>, Id : Any> Query.applySortAndGetPaginationInfo(
     last: Int?,
     idColumn: Column<EntityID<Id>>,
     needs: PaginationNeeds,
-): PaginationInfo<Id> = applySortAndGetPaginationInfo(sort, before, last, needs) { it?.get(idColumn)?.value }
+    index: IndexOrder? = null,
+): PaginationInfo<Id> = applySortAndGetPaginationInfo(sort, before, last, needs, index) { it?.get(idColumn)?.value }
 
 @JvmName("greaterNotUniqueIntKey")
 fun <T : Comparable<T>> greaterNotUnique(
