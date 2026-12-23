@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -146,6 +147,43 @@ class SplitPagesDownloadTest : ApplicationTest() {
                     .map { it.nameWithoutExtension }
                     .filter { it.startsWith("001") }
                     .sorted(),
+            )
+        }
+    }
+
+    @Test
+    fun aBackupOnlyOpensDownloadsThatMayHaveSplitPages() {
+        val (mangaId, chapterId) = createChapter(pageCount = 2)
+        runBlocking {
+            val (_, downloadDir) = clearChapterDirs(mangaId, chapterId)
+            // as many downloaded pages as source pages, so nothing was split. These names say otherwise to
+            // show whether the backup looked at them
+            downloadDir.mkdirs()
+            writePng(File(downloadDir, "001.001.png"), height = 100)
+            writePng(File(downloadDir, "001.002.png"), height = 100)
+            markDownloaded(chapterId)
+            setLastPageRead(chapterId, 1)
+
+            val backupManga = BackupMangaHandler.backup(USER_ID, backupFlags).single()
+
+            assertEquals(1, backupManga.chapters.single().lastPageRead)
+            val errors = mutableListOf<Pair<Date, String>>()
+            setLastPageRead(chapterId, 0)
+            BackupMangaHandler.restore(USER_ID, backupManga, emptyMap(), emptyMap(), errors, backupFlags)
+            assertEquals(emptyList(), errors)
+            assertEquals(1, lastPageRead(chapterId))
+
+            // without its source pages, e.g. a download kept when its chapter was replaced, only the files can tell
+            transaction { PageTable.deleteWhere { PageTable.chapter eq chapterId } }
+
+            assertEquals(
+                0,
+                BackupMangaHandler
+                    .backup(USER_ID, backupFlags)
+                    .single()
+                    .chapters
+                    .single()
+                    .lastPageRead,
             )
         }
     }
