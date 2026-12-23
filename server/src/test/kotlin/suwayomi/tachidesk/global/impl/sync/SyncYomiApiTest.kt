@@ -32,6 +32,7 @@ class SyncYomiApiTest {
         apiKey = apiKey,
         deviceId = "device-1",
         deviceName = "Suwayomi Server",
+        appVersion = "2.4.1900",
         protoBuf = ProtoBuf,
         json = Json { ignoreUnknownKeys = true },
     )
@@ -285,6 +286,30 @@ class SyncYomiApiTest {
             assertEquals(INVALID_HEADER_MESSAGE, failure?.message)
             assertFalse(failure?.message.orEmpty().contains("to\u0000ken"))
             assertTrue(server.requests.isEmpty())
+        }
+
+    @Test
+    fun `every request names the app and its version`() =
+        runTest {
+            val server =
+                FakeSyncServer(
+                    reply(200),
+                    reply(200, encoded(backup()), answerHeaders()),
+                    reply(200),
+                    reply(204),
+                )
+            val api = api(server)
+
+            api.capabilities()
+            api.deltaMerge()
+            api.pullContent(ifNoneMatch = "")
+            api.postEvent("{}")
+
+            assertEquals(4, server.requests.size)
+            server.requests.forEach {
+                assertEquals("Suwayomi-Server", it.headers["X-App-Name"])
+                assertEquals("2.4.1900", it.headers["X-App-Version"])
+            }
         }
 
     @Test
