@@ -7,6 +7,7 @@ package suwayomi.tachidesk.manga.impl
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import org.jetbrains.exposed.v1.core.Join
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.alias
@@ -32,6 +33,7 @@ import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
@@ -174,14 +176,8 @@ object CategoryManga {
                         ).select(columns = selectedColumns)
                         .where { CategoryMangaTable.category.isNull() }
                 } else {
-                    // The category's rows are the most selective start.
-                    CategoryMangaTable
-                        .innerJoin(mangaWithUser)
-                        .leftJoin(
-                            ChapterTable.getWithUserData(userId),
-                            { MangaTable.id },
-                            { ChapterTable.manga },
-                        ).select(columns = selectedColumns)
+                    categoryLibraryWithChapters(userId)
+                        .select(columns = selectedColumns)
                         .where { (CategoryMangaTable.user eq userId) and (CategoryMangaTable.category eq categoryId) }
                 }
 
@@ -189,6 +185,29 @@ object CategoryManga {
             query.groupBy(*mangaWithUser.columns.toTypedArray()).map(transform)
         }
     }
+
+    /**
+     * The library series of the user's categories with their chapters.
+     *
+     * The tables are joined one after the other: as a nested join, [getLibraryWithUserData] would be read with the
+     * chapters of the whole library before H2 gets to the category's rows.
+     */
+    internal fun categoryLibraryWithChapters(userId: Int): Join =
+        CategoryMangaTable
+            .innerJoin(
+                MangaUserTable,
+                onColumn = { CategoryMangaTable.manga },
+                otherColumn = { MangaUserTable.manga },
+                additionalConstraint = { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) },
+            ).innerJoin(
+                MangaTable,
+                onColumn = { MangaUserTable.manga },
+                otherColumn = { MangaTable.id },
+            ).leftJoin(
+                ChapterTable.getWithUserData(userId),
+                { MangaTable.id },
+                { ChapterTable.manga },
+            )
 
     /**
      * list of categories that a manga belongs to

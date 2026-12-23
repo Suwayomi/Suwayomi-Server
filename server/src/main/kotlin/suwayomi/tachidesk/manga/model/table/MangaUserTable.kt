@@ -48,9 +48,8 @@ fun MangaTable.getWithUserData(userId: Int) =
  * The user's library series with their user data, for queries that keep library series only.
  *
  * The join starts from the user's rows and is inner, so H2 reaches the library through them instead of
- * scanning every series ever browsed and checking each one's row. H2 keeps the written join order once
- * an outer join follows, so join further tables after this one, and start from a more selective inner
- * join (such as a category's rows) when there is one.
+ * scanning every series ever browsed and checking each one's row. Join further tables after this one. Don't
+ * nest it in another join: H2 then reads it, with the outer joins that follow, before the other table.
  */
 fun MangaTable.getLibraryWithUserData(userId: Int) =
     MangaUserTable.innerJoin(

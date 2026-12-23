@@ -7,16 +7,21 @@ package suwayomi.tachidesk.graphql
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Assumptions
 import suwayomi.tachidesk.graphql.types.DatabaseType
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.CategoryManga
+import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
+import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.server.serverConfig
@@ -27,6 +32,7 @@ import suwayomi.tachidesk.test.createLibraryManga
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Library requests join from the user's library rows; browsed series must stay out of them. */
 class LibraryInnerJoinTest : GraphQLTest() {
@@ -139,6 +145,29 @@ class LibraryInnerJoinTest : GraphQLTest() {
         val plan = explain(query)
         assertFalse(Regex("\"PUBLIC\"\\.\"MANGA\"(?!USER)").containsMatchIn(plan), "the plan reads the series rows:\n$plan")
         assertEquals(1L, transaction { query.single()[count] })
+    }
+
+    @Test
+    fun `a category's list reads its own series before any chapter`() {
+        // The plan text is H2 specific
+        Assumptions.assumeTrue(serverConfig.databaseType.value == DatabaseType.H2)
+        val lib = library("innerjoin_category_plan")
+
+        val plan =
+            explain(
+                transaction {
+                    CategoryManga
+                        .categoryLibraryWithChapters(lib.userId)
+                        .select(MangaTable.id, ChapterTable.id.count())
+                        .where { (CategoryMangaTable.user eq lib.userId) and (CategoryMangaTable.category eq lib.categoryId) }
+                        .groupBy(MangaTable.id)
+                },
+            )
+
+        val order = Regex("\"PUBLIC\"\\.\"(\\w+)\"").findAll(plan.substringAfter("FROM")).map { it.groupValues[1] }.toList()
+        val chapters = order.indexOf("CHAPTER")
+        assertTrue(order.indexOf("CATEGORYMANGA") in 0..<chapters, "chapters are read before the category is known:\n$plan")
+        assertTrue(order.indexOf("MANGAUSER") in 0..<chapters, "chapters are read before the library is known:\n$plan")
     }
 
     private fun explain(query: Query): String =
