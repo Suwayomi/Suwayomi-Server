@@ -1,5 +1,6 @@
 package suwayomi.tachidesk.manga.impl
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.select
@@ -21,6 +22,8 @@ import java.io.File
 import java.io.InputStream
 
 object ChapterDownloadHelper {
+    private val logger = KotlinLogging.logger {}
+
     suspend fun getImage(
         mangaId: Int,
         chapterId: Int,
@@ -31,6 +34,37 @@ object ChapterDownloadHelper {
         mangaId: Int,
         chapterId: Int,
     ): Int = provider(mangaId, chapterId).getImageCount()
+
+    /**
+     * Checks disk directly for a valid CBZ archive or folder download without falling back to the DB.
+     * Returns the number of downloaded image files (excluding ComicInfo.xml), or 0 if none exist or the archive is unreadable.
+     */
+    suspend fun getDownloadedImageCountOnDisk(
+        mangaId: Int,
+        chapterId: Int,
+    ): Int {
+        val cbzFile = File(getChapterCbzPath(mangaId, chapterId))
+        if (cbzFile.isFile) {
+            return try {
+                ArchiveProvider(mangaId, chapterId).getImageCount()
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to read CBZ archive for mangaId=$mangaId chapterId=$chapterId at ${cbzFile.path}" }
+                0
+            }
+        }
+
+        val chapterFolder = File(getChapterDownloadPath(mangaId, chapterId))
+        if (chapterFolder.isDirectory) {
+            return try {
+                FolderProvider(mangaId, chapterId).getImageCount()
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to read download folder for mangaId=$mangaId chapterId=$chapterId at ${chapterFolder.path}" }
+                0
+            }
+        }
+
+        return 0
+    }
 
     suspend fun delete(
         mangaId: Int,
