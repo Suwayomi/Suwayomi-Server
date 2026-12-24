@@ -7,9 +7,9 @@ package suwayomi.tachidesk.test
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import kotlin.system.exitProcess
 import dorkbox.systemTray.SystemTray as DorkboxSystemTray
 import suwayomi.tachidesk.server.util.SystemTray as SuwayomiSystemTray
-import kotlin.system.exitProcess
 
 object SystemTrayProbe {
     @JvmStatic
