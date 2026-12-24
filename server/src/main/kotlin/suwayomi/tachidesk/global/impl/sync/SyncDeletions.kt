@@ -24,11 +24,10 @@ import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.server.database.SQL_ID_CHUNK_SIZE
 
 private const val CATEGORY_UID_PREFIX = "uid:"
 private const val CATEGORY_NAME_PREFIX = "name:"
-
-private const val SQL_ID_CHUNK_SIZE = 500
 
 private val logger = KotlinLogging.logger {}
 

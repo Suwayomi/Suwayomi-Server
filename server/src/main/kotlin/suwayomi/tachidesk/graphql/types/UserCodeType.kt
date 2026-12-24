@@ -25,6 +25,7 @@ class UserCodeType(
     val permissions: List<UserPermission>?,
     private val userId: Int?,
     private val createdById: Int,
+    private val createdByUsername: String?,
 ) {
     constructor(code: UserCodeService.OutstandingCode) : this(
         code.id,
@@ -34,6 +35,7 @@ class UserCodeType(
         code.permissions,
         code.user,
         code.createdBy,
+        code.createdByUsername,
     )
 
     fun user(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<out UserType?> {
@@ -42,5 +44,7 @@ class UserCodeType(
     }
 
     fun createdBy(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<UserType> =
-        dataFetchingEnvironment.getValueFromDataLoader<Int, UserType>("UserDataLoader", createdById)
+        dataFetchingEnvironment.getValueFromDataLoader<Int, UserType>("UserDataLoader", createdById).thenApply { user ->
+            user ?: UserType(createdById, createdByUsername.orEmpty())
+        }
 }

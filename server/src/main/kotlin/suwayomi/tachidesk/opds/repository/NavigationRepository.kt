@@ -22,6 +22,7 @@ import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.opds.constants.OpdsConstants
 import suwayomi.tachidesk.opds.dto.OpdsCategoryNavEntry
 import suwayomi.tachidesk.opds.dto.OpdsGenreNavEntry
@@ -131,19 +132,22 @@ object NavigationRepository {
         userId: Int,
         pageNum: Int,
         includeNsfw: Boolean,
+        canViewPrivate: Boolean = false,
     ): Pair<List<OpdsSourceNavEntry>, Long> =
         transaction {
             val perPage = opdsItemsPerPage(userId)
             val query =
-                SourceTable
-                    .leftJoin(
-                        ExtensionTable,
-                        onColumn = { SourceTable.extension },
-                        otherColumn = { ExtensionTable.id },
-                    ).select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
+                ExtensionTable
+                    .getWithUserData(userId)
+                    .innerJoin(SourceTable)
+                    .select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                     .where { ExtensionTable.isInstalled eq true }
-                    .groupBy(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
-                    .orderBy(SourceTable.name to SortOrder.ASC)
+            if (!canViewPrivate) {
+                query.andWhere { ExtensionTable.isVisibleToUser() }
+            }
+            query
+                .groupBy(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
+                .orderBy(SourceTable.name to SortOrder.ASC)
 
             // hide NSFW sources from users without the NSFW permission
             if (!includeNsfw) {
