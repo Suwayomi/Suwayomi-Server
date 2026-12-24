@@ -9,6 +9,7 @@ package suwayomi.tachidesk.manga.impl
 
 import eu.kanade.tachiyomi.source.local.LocalSource
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
@@ -109,9 +110,23 @@ object Page {
 
         // we treat Local source differently
         if (mangaEntry[MangaTable.sourceReference] == LocalSource.ID) {
-            // is of archive format
-            if (LocalSource.pageCache.containsKey(chapterEntry[ChapterTable.url])) {
-                val pageStream = LocalSource.pageCache[chapterEntry[ChapterTable.url]]!![index]
+            // is of archive format (reload page list if cache entry was evicted)
+            val chapterUrl = chapterEntry[ChapterTable.url]
+            val cachedPages =
+                LocalSource.pageCache.get(chapterUrl)
+                    ?: if (tachiyomiPage.imageUrl == null) {
+                        val localSource = getSourceOrNull(LocalSource.ID) as LocalSource
+                        localSource.getPageList(
+                            SChapter.create().apply {
+                                url = chapterUrl
+                            },
+                        )
+                        LocalSource.pageCache.get(chapterUrl)
+                    } else {
+                        null
+                    }
+            if (cachedPages != null) {
+                val pageStream = cachedPages[index]
                 return pageStream() to (ImageUtil.findImageType { pageStream() }?.mime ?: "image/jpeg")
             }
 
