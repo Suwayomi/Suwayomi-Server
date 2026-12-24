@@ -97,7 +97,7 @@ object UserCodeService {
                 "The built-in admin user cannot use recovery codes"
             }
 
-            require(usernameFor(userId) != null) {
+            requireNotNull(usernameFor(userId)) {
                 "User not found"
             }
 
