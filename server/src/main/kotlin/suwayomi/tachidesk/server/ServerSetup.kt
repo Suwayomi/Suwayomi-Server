@@ -70,6 +70,7 @@ import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.androidcompat.webkit.KcefWebViewProvider
 import xyz.nulldev.ts.config.ApplicationRootDir
 import xyz.nulldev.ts.config.BASE_LOGGER_NAME
+import xyz.nulldev.ts.config.ConfigManager
 import xyz.nulldev.ts.config.GlobalConfigManager
 import xyz.nulldev.ts.config.configManagerModule
 import xyz.nulldev.ts.config.initLoggerConfig
@@ -159,6 +160,21 @@ fun setupLogLevelUpdating(
         },
         ignoreInitialValue = false,
     )
+}
+
+/**
+ * Brings server.conf up-to-date. [ConfigManager.updateUserConfig] persists the document the lambda
+ * returns.
+ */
+fun migrateUserConfig(configManager: ConfigManager) {
+    configManager.updateUserConfig {
+        try {
+            migrateConfig(this, it)
+        } catch (e: Throwable) {
+            logger.error(e) { "Failed to migrate config" }
+            shutdownApp(ExitCode.ConfigMigrationFailure)
+        }
+    }
 }
 
 fun serverModule(applicationDirs: ApplicationDirs): Module =
@@ -310,17 +326,7 @@ fun applicationSetup() {
                 dataConfFile.outputStream().use { output -> input.copyTo(output) }
             }
         } else {
-            // make sure the user config file is up-to-date
-            GlobalConfigManager.updateUserConfig {
-                try {
-                    migrateConfig(this, it)
-                } catch (e: Throwable) {
-                    logger.error(e) { "Failed to migrate config" }
-                    shutdownApp(ExitCode.ConfigMigrationFailure)
-                }
-
-                this
-            }
+            migrateUserConfig(GlobalConfigManager)
         }
     } catch (e: Exception) {
         logger.error(e) { "Exception while creating initial server.conf" }

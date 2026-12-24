@@ -43,7 +43,8 @@ abstract class GraphQLTest : ApplicationTest() {
     companion object {
         private val logger = KotlinLogging.logger {}
 
-        private val requestHandler: GraphQLRequestHandler by lazy {
+        @JvmStatic
+        protected val requestHandler: GraphQLRequestHandler by lazy {
             val exceptionHandler =
                 DataFetcherExceptionHandler { handlerParameters ->
                     future {

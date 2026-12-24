@@ -27,7 +27,7 @@ enum class ExitCode(
     MigrationsRunFailure(9),
 }
 
-fun shutdownApp(exitCode: ExitCode) {
+fun shutdownApp(exitCode: ExitCode): Nothing {
     logger.info { "Shutting Down Suwayomi-Server. Goodbye! (reason= ${exitCode.code} (${exitCode.name}))" }
 
     exitProcess(exitCode.code)

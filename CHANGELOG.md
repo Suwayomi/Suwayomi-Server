@@ -7,11 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased] (Preview)
 
 ### Added
+- (**API/About**) Add instance id to `aboutServer` query
 - (**API**) Add User Accounts
+- (**Settings/WebUI**) Add Tsumiru as a web interface option for `server.webUIFlavor`
 - (**Database**) Add indexes on ChapterTable and ChapterUserTable for faster queries
 - (**Database/Settings/API**) Add setting `databaseSchema` to be able to configure the database schema name
 - (**Database/Settings/API**) Add setting `hikariMaxPoolSize` to be able to configure the maximum number of connections to the database
 - (**Extension/Android**) Implement android.net.Network*
+- (**Extension/Android**) Implement the offscreen display classes (`ImageReader`, `DisplayManager`, `VirtualDisplay`, `Presentation`), `HandlerThread`, `MotionEvent` and the parent/child bookkeeping of `ViewGroup`
+- (**WebView**) Forward touch events dispatched to a WebView to the browser
 - (**System**) Embed AppImage update information for delta updates
 - (**System**) Support ppc64 and s390x architectures
 - (**Tracker**) Add MangaBaka tracker
@@ -26,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Updates**) Index chapters by fetch time for the updates list
 - (**WebView**) Start CEF the first time a webview needs it instead of at startup
 - (**WebView**) Stream frames as JPEG binary messages at up to 20 fps, sending only the latest frame and waiting for the client to receive the previous ones, instead of a PNG in JSON for every repaint
+- (**Downloads**) Build the CBZ of a folder download in a temporary file instead of in memory
 
 ### Fixed
 - (**API**) Answer 424 instead of 500 when a source fails
@@ -33,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Backup/Sync**) Keep cached covers on restore and sync unless the manga is new or its thumbnail url changed
 - (**Backup**) Restore reading history for existing chapters omitted from a file backup's chapter records
 - (**Backup/API**) Fix restore mutations timing out when progress notifications arrive before subscription
+- (**Downloads**) Fix downloaded chapters not opening after their extension is uninstalled
 - (**Downloads**) Skip chapters that no longer exist when enqueuing downloads instead of failing the whole request
 - (**Downloads/API**) Avoid repeating an existing CBZ suffix in exported chapter archive filenames
 - (**Downloads/API**) Expose download error messages
@@ -48,6 +54,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Image**) Recognize the AVIF image-sequence brand when identifying page images
 - (**Local Source**) Fix detection of Synology metadata folders as local chapters
 - (**Local source**) Fix EPUB archive paths being resolved as Windows filesystem paths
+- (**Local source**) Fix missing EPUB pages when the package file uses self-closing `item` and `itemref` tags
+- (**Migration**) Keep deprecated settings when migrating server.conf instead of dropping them
+- (**Network**) Check `cf-mitigated: challenge` in `CloudflareInterceptor` so non-challenge 403/503 responses behind Cloudflare pass through to extensions
 - (**Network/WebView**) Fix configured SOCKS proxy not being used by WebView and Cloudflare bypass
 - (**Syncyomi**) Report chapters a source dropped to SyncYomi
 - (**Syncyomi**) Send library removals and history-only changes to SyncYomi
@@ -83,6 +92,7 @@ Syncyomi has released its next version of syncing your library, optimizing the s
 - (**Downloads/API**) Add batch GQL mutation for reordering chapter downloads (`reorderChapterDownloads`)
 - (**Logs**) Add IP location logging
 - (**SyncYomi**) Support sync protocol v2: the server merges, only changes since the last upload are sent and category deletions are reported explicitly
+- (**WebView**) Support Popups
 
 ### Changed
 - (**Cloudflare/flaresolverr**) Send full `POST` json body to flaresolverr instead of empty string
@@ -120,6 +130,7 @@ Syncyomi has released its next version of syncing your library, optimizing the s
 - (**WebView**) Fix authentication with subpath option
 - (**WebView**) Fix that UI-WebView did not share user agent (background WebView unchanged)
 - (**Security**) Form submissions now require a CSRF cookie to prevent forgery
+- (**Scheduler**) Fix that a failure in a scheduled task does not abort all scheduled tasks until restart
 
 ### Removed
 - (**API**) The deprecated REST API has been removed
