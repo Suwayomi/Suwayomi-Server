@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -52,6 +53,24 @@ class Downloader(
 ) {
     companion object {
         private const val MAX_RETRIES = 3
+        internal const val INITIAL_RETRY_DELAY_MS = 2_000L
+        internal const val MAX_RETRY_DELAY_MS = 60_000L
+        private const val BACKOFF_POLL_INTERVAL_MS = 250L
+
+        internal fun calculateRetryDelayMs(tries: Int): Long {
+            if (tries <= 0) return 0L
+            val shift = (tries - 1).coerceAtMost(10)
+            val delay = INITIAL_RETRY_DELAY_MS * (1L shl shift)
+            return delay.coerceAtMost(MAX_RETRY_DELAY_MS)
+        }
+
+        internal fun isPendingDownload(item: DownloadQueueItem): Boolean =
+            item.state == Queued || item.state == Finished || (item.state == Error && item.tries < MAX_RETRIES)
+
+        internal fun selectNextDownload(
+            downloads: List<DownloadQueueItem>,
+            now: Long,
+        ): DownloadQueueItem? = downloads.firstOrNull { isPendingDownload(it) && it.nextRetryAt <= now }
     }
 
     private val logger = KotlinLogging.logger("${Downloader::class.java.name} source($sourceId)")
@@ -93,7 +112,7 @@ class Downloader(
     ) {
         notify(immediate, type, download)
         currentCoroutineContext().ensureActive()
-        if (download != null && download != availableSourceDownloads.firstOrNull { it.state != Error }) {
+        if (download != null && download != selectNextDownload(availableSourceDownloads, System.currentTimeMillis())) {
             if (download in downloadQueue) {
                 throw PauseDownloadException()
             } else {
@@ -141,10 +160,19 @@ class Downloader(
 
     private suspend fun run() {
         while (downloadQueue.isNotEmpty() && currentCoroutineContext().isActive) {
-            val download =
-                availableSourceDownloads.firstOrNull {
-                    (it.state == Queued || it.state == Finished || (it.state == Error && it.tries < MAX_RETRIES))
-                } ?: break
+            val now = System.currentTimeMillis()
+            val sourceDownloads = availableSourceDownloads
+            val download = selectNextDownload(sourceDownloads, now)
+            if (download == null) {
+                val nextRetryAt =
+                    sourceDownloads
+                        .filter(::isPendingDownload)
+                        .minOfOrNull { it.nextRetryAt }
+                        ?: break
+                val waitMs = (nextRetryAt - now).coerceIn(1L, BACKOFF_POLL_INTERVAL_MS)
+                delay(waitMs)
+                continue
+            }
 
             val logContext = "${logger.name} - downloadChapter($download))"
             val downloadLogger = KotlinLogging.logger(logContext)
@@ -182,6 +210,7 @@ class Downloader(
                     step(PROGRESS, downloadChapter, immediate)
                 }
                 download.state = Finished
+                download.nextRetryAt = 0L
                 transaction {
                     // Mark it as downloaded for those who requested it
                     val requestingUserIds =
@@ -228,10 +257,15 @@ class Downloader(
                 downloadLogger.warn(e) { "failed due to" }
                 download.tries++
                 download.errorMessage = e.message ?: e::class.simpleName
-                download.state = Queued
                 if (download.tries >= MAX_RETRIES) {
+                    download.nextRetryAt = 0L
                     download.state = Error
                     notify(false, ERROR, download)
+                } else {
+                    val retryDelayMs = calculateRetryDelayMs(download.tries)
+                    download.nextRetryAt = System.currentTimeMillis() + retryDelayMs
+                    download.state = Queued
+                    downloadLogger.debug { "Scheduled retry #${download.tries} in ${retryDelayMs}ms" }
                 }
             }
         }
