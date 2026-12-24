@@ -9,6 +9,7 @@ package suwayomi.tachidesk.manga.impl.download
 
 import android.app.Application
 import android.content.Context
+import eu.kanade.tachiyomi.source.local.LocalSource
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,12 +28,14 @@ import kotlinx.coroutines.launch
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.graphql.types.ChapterDownloadReorder
+import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.download.model.DownloadChapter
 import suwayomi.tachidesk.manga.impl.download.model.DownloadQueueItem
 import suwayomi.tachidesk.manga.impl.download.model.DownloadState.Error
@@ -571,6 +574,121 @@ object DownloadManager {
         }
         notifyAllClients()
     }
+
+    data class RecheckDownloadsResult(
+        val checkedCount: Int,
+        val markedDownloadedCount: Int,
+        val markedNotDownloadedCount: Int,
+    )
+
+    /**
+     * Re-scans the downloads folder against database chapter records (optionally scoped to [mangaId]).
+     * Marks chapters with valid files on disk as downloaded (for the shared record and [userId]),
+     * and clears downloaded flags/hashes for chapters whose files are missing on disk.
+     * Chapters currently in the active download queue and local-source manga are skipped.
+     */
+    suspend fun recheckDownloadedChapters(
+        userId: Int,
+        mangaId: Int? = null,
+    ): RecheckDownloadsResult {
+        val activeChapterIds = downloadQueue.map { it.chapterId }.toSet()
+
+        val chapters =
+            transaction {
+                val baseCondition =
+                    if (mangaId != null) {
+                        (MangaTable.sourceReference neq LocalSource.ID) and (ChapterTable.manga eq mangaId)
+                    } else {
+                        MangaTable.sourceReference neq LocalSource.ID
+                    }
+
+                (ChapterTable innerJoin MangaTable)
+                    .select(
+                        ChapterTable.id,
+                        ChapterTable.manga,
+                        ChapterTable.isDownloaded,
+                        ChapterTable.pageCount,
+                    ).where { baseCondition }
+                    .map { row ->
+                        RecheckChapterSnapshot(
+                            chapterId = row[ChapterTable.id].value,
+                            mangaId = row[ChapterTable.manga].value,
+                            isDownloaded = row[ChapterTable.isDownloaded],
+                            pageCount = row[ChapterTable.pageCount],
+                        )
+                    }.filter { it.chapterId !in activeChapterIds }
+            }
+
+        val toMarkDownloaded = mutableListOf<Pair<RecheckChapterSnapshot, Int>>()
+        val toMarkNotDownloaded = mutableListOf<Int>()
+
+        for (chapter in chapters) {
+            val diskImageCount = ChapterDownloadHelper.getDownloadedImageCountOnDisk(chapter.mangaId, chapter.chapterId)
+            val existsOnDisk = diskImageCount > 0
+
+            if (existsOnDisk && !chapter.isDownloaded) {
+                toMarkDownloaded.add(chapter to diskImageCount)
+            } else if (!existsOnDisk && chapter.isDownloaded) {
+                toMarkNotDownloaded.add(chapter.chapterId)
+            }
+        }
+
+        if (toMarkDownloaded.isNotEmpty() || toMarkNotDownloaded.isNotEmpty()) {
+            transaction {
+                if (toMarkDownloaded.isNotEmpty()) {
+                    val ids = toMarkDownloaded.map { it.first.chapterId }
+                    ChapterTable.update({ ChapterTable.id inList ids }) {
+                        it[isDownloaded] = true
+                    }
+
+                    toMarkDownloaded
+                        .filter { (chapter, _) -> chapter.pageCount <= 0 }
+                        .forEach { (chapter, diskImageCount) ->
+                            ChapterTable.update({ ChapterTable.id eq chapter.chapterId }) {
+                                it[pageCount] = diskImageCount
+                            }
+                        }
+
+                    ChapterUserTable.batchUpsert(ids, ChapterUserTable.chapter, ChapterUserTable.user) { chapterId ->
+                        this[ChapterUserTable.user] = userId
+                        this[ChapterUserTable.chapter] = chapterId
+                        this[ChapterUserTable.isDownloaded] = true
+                        this[ChapterUserTable.isDownloadRequested] = true
+                    }
+                }
+
+                if (toMarkNotDownloaded.isNotEmpty()) {
+                    ChapterTable.update({ ChapterTable.id inList toMarkNotDownloaded }) {
+                        it[isDownloaded] = false
+                        it[koreaderHash] = null
+                    }
+
+                    ChapterUserTable.update({ ChapterUserTable.chapter inList toMarkNotDownloaded }) {
+                        it[isDownloaded] = false
+                        it[isDownloadRequested] = false
+                    }
+                }
+            }
+        }
+
+        logger.info {
+            "Rechecked ${chapters.size} chapters (mangaId=$mangaId): " +
+                "markedDownloaded=${toMarkDownloaded.size}, markedNotDownloaded=${toMarkNotDownloaded.size}"
+        }
+
+        return RecheckDownloadsResult(
+            checkedCount = chapters.size,
+            markedDownloadedCount = toMarkDownloaded.size,
+            markedNotDownloadedCount = toMarkNotDownloaded.size,
+        )
+    }
+
+    private data class RecheckChapterSnapshot(
+        val chapterId: Int,
+        val mangaId: Int,
+        val isDownloaded: Boolean,
+        val pageCount: Int,
+    )
 
     suspend fun clear() {
         logger.debug { "clear" }
