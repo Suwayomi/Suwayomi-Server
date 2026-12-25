@@ -6,12 +6,15 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.cef.CefApp
 import org.cef.CefClient
 import org.cef.CefSettings.LogSeverity
 import org.cef.SystemBootstrap
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.absolutePathString
+import kotlin.time.Duration.Companion.seconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -22,7 +25,13 @@ object CefHelper {
     @Volatile
     var requestStart: () -> Unit = {}
 
-    suspend fun createClient(): CefClient = waitForInit().first().createClient()
+    suspend fun createClient(): CefClient {
+        // WebView construction blocks the Android looper before extensions can start their own timeout.
+        val app =
+            withTimeoutOrNull(30.seconds) { waitForInit().first() }
+                ?: throw IOException("Timed out waiting for CEF initialization")
+        return app.createClient()
+    }
 
     fun waitForInit() =
         callbackFlow {

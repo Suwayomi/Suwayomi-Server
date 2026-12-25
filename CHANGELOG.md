@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Tracker**) Fix the possibility of attempting to insert multiple track searches
 - (**TrayIcon**) Use DorkBox OS 1.11 to restore tray menus on localized Windows
 - (**WebUI/API**) Fix server info queries failing when WebUI serving is disabled and no local WebUI version is installed
+- (**WebView**) Time out client requests when CEF initialization stalls so extensions can fail instead of blocking library updates
 - (**WebView**) Fix the server not shutting down on a termination signal once the WebView started
 - (**WebView**) Fix the WebView page keeping every received frame in memory
 - (**WebView**) Fix WebView pages sometimes staying open and running after being closed
