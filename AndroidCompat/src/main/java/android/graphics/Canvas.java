@@ -32,9 +32,31 @@ public final class Canvas {
     }
 
     public void drawBitmap(Bitmap sourceBitmap, Rect src, Rect dst, Paint paint) {
+        if (sourceBitmap == null || dst == null) {
+            return;
+        }
         BufferedImage sourceImage = sourceBitmap.getImage();
-        BufferedImage sourceImageCropped = sourceImage.getSubimage(src.left, src.top, src.getWidth(), src.getHeight());
-        canvas.drawImage(sourceImageCropped, dst.left, dst.top, dst.getWidth(), dst.getHeight(), null);
+        if (sourceImage == null || dst.getWidth() == 0 || dst.getHeight() == 0) {
+            return;
+        }
+        // Match Android semantics: a null src draws the whole bitmap, an empty
+        // src is a no-op, and a src extending outside the bitmap is clipped
+        // (with dst adjusted proportionally) instead of throwing.
+        int srcLeft = 0;
+        int srcTop = 0;
+        int srcRight = sourceImage.getWidth();
+        int srcBottom = sourceImage.getHeight();
+        if (src != null) {
+            if (src.getWidth() <= 0 || src.getHeight() <= 0) {
+                return;
+            }
+            srcLeft = src.left;
+            srcTop = src.top;
+            srcRight = src.right;
+            srcBottom = src.bottom;
+        }
+        canvas.drawImage(sourceImage, dst.left, dst.top, dst.right, dst.bottom,
+                srcLeft, srcTop, srcRight, srcBottom, null);
     }
 
     public void drawBitmap(Bitmap sourceBitmap, float left, float top, Paint paint) {
