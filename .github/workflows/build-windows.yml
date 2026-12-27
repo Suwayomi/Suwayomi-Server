@@ -47,12 +47,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1 # only passed between the jobs of this run
           name: jar
           path: master/server/build/*.jar
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1 # only passed between the jobs of this run
           name: icon
           path: master/server/src/main/resources/icon
           if-no-files-found: error
@@ -62,6 +64,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1 # only passed between the jobs of this run
           name: scripts
           path: scripts.tar.gz
           if-no-files-found: error
@@ -80,6 +83,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1 # only passed between the jobs of this run
           name: windows-x64-jre
           path: suwa
 
