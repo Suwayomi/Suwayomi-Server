@@ -158,13 +158,6 @@ open class ApplicationTest {
             System.setProperty("org.eclipse.jetty.util.log.announce", "false")
             System.setProperty("org.eclipse.jetty.util.log.class", "org.eclipse.jetty.util.log.StdErrLog")
             System.setProperty("org.eclipse.jetty.LEVEL", "OFF")
-
-            // socks proxy settings
-            if (serverConfig.socksProxyEnabled.value) {
-                System.getProperties()["socksProxyHost"] = serverConfig.socksProxyHost.value
-                System.getProperties()["socksProxyPort"] = serverConfig.socksProxyPort.value
-                logger.info { "Socks Proxy is enabled to ${serverConfig.socksProxyHost.value}:${serverConfig.socksProxyPort.value}" }
-            }
         }
 
         fun databaseSetup() {

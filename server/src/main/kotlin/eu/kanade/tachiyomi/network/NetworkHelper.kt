@@ -23,6 +23,7 @@ import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
+import suwayomi.tachidesk.server.util.SocksProxySelector
 import java.net.CookieHandler
 import java.net.CookieManager
 import java.net.CookiePolicy
@@ -72,6 +73,7 @@ class NetworkHelper(
                 OkHttpClient
                     .Builder()
                     .cookieJar(PersistentCookieJar(cookieStore))
+                    .proxySelector(SocksProxySelector)
                     .connectTimeout(30, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .callTimeout(2, TimeUnit.MINUTES)

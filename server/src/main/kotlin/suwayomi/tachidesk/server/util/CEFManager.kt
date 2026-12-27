@@ -242,7 +242,12 @@ object CEFManager {
             throw CefException("Failed to create installation directory")
         }
 
-        val client = OkHttpClient.Builder().followRedirects(true).build()
+        val client =
+            OkHttpClient
+                .Builder()
+                .proxySelector(SocksProxySelector)
+                .followRedirects(true)
+                .build()
         val request =
             Request
                 .Builder()

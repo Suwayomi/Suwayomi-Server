@@ -57,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Local source**) Fix missing EPUB pages when the package file uses self-closing `item` and `itemref` tags
 - (**Migration**) Keep deprecated settings when migrating server.conf instead of dropping them
 - (**Network**) Check `cf-mitigated: challenge` in `CloudflareInterceptor` so non-challenge 403/503 responses behind Cloudflare pass through to extensions
+- (**Network**) Scope configured SOCKS proxy to outbound clients instead of setting global JVM proxy properties, keeping database and FlareSolverr connections direct
 - (**Network/WebView**) Fix configured SOCKS proxy not being used by WebView and Cloudflare bypass
 - (**Syncyomi**) Report chapters a source dropped to SyncYomi
 - (**Syncyomi**) Send library removals and history-only changes to SyncYomi

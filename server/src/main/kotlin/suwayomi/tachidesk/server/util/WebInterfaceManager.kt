@@ -62,6 +62,7 @@ import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -779,7 +780,9 @@ object WebInterfaceManager {
 
         zipFile.outputStream().use { webUIZipFileOut ->
 
-            val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
+            val uri = URI.create(url)
+            val proxy = SocksProxySelector.select(uri).firstOrNull() ?: Proxy.NO_PROXY
+            val connection = uri.toURL().openConnection(proxy) as HttpURLConnection
             connection.connect()
             val contentLength = connection.contentLength
 
