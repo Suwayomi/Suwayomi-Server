@@ -115,6 +115,7 @@ class SyncYomiSyncServiceTest : ApplicationTest() {
                 FakeSyncServer(
                     reply(200),
                     reply(200, "{}"),
+                    reply(200, "{}"),
                     reply(500, "e".repeat(5_000)),
                     reply(500, "e".repeat(5_000)),
                     reply(500, "e".repeat(5_000)),
@@ -148,7 +149,7 @@ class SyncYomiSyncServiceTest : ApplicationTest() {
     fun `the api key is trimmed when it is read`() =
         runTest {
             userSettings.set(userId, userConfig.syncYomiApiKey, "secret\n")
-            val server = FakeSyncServer(reply(200), reply(200, "{}"), answer(), reply(200))
+            val server = FakeSyncServer(reply(200), reply(200, "{}"), reply(200, "{}"), answer(), reply(200))
             serving(server)
 
             sync()
@@ -177,7 +178,14 @@ class SyncYomiSyncServiceTest : ApplicationTest() {
     @Test
     fun `a merge answer stores its cursor and the full sync request of the server`() =
         runTest {
-            val server = FakeSyncServer(reply(200), reply(200, "{}"), answer("X-Sync-Full-Requested" to "true"), reply(200))
+            val server =
+                FakeSyncServer(
+                    reply(200),
+                    reply(200, "{}"),
+                    reply(200, "{}"),
+                    answer("X-Sync-Full-Requested" to "true"),
+                    reply(200),
+                )
             serving(server)
 
             sync()

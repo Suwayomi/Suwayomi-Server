@@ -25,6 +25,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.graphql.types.toStatus
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupValidator.ValidationResult
@@ -121,6 +122,11 @@ object ProtoBackupImport : ProtoBackupBase() {
         )
     }
 
+    private val restoresWithMangaErrors = ConcurrentHashMap.newKeySet<String>()
+
+    /** A restore still ends in success when single manga failed, so a caller that needs every manga applied asks here, once. */
+    fun hadMangaErrors(restoreId: String): Boolean = restoresWithMangaErrors.remove(restoreId)
+
     fun restore(
         userId: Int,
         sourceStream: InputStream,
@@ -133,13 +139,15 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode = SyncRestoreMode.NONE,
-    ): String = queueRestore(userId, flags, syncMode) { backup }
+        tracking: SyncTracking = SyncTracking.RECEIVE,
+    ): String = queueRestore(userId, flags, syncMode, tracking) { backup }
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun queueRestore(
         userId: Int,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        tracking: SyncTracking = SyncTracking.RECEIVE,
         load: () -> Backup,
     ): String {
         val restoreId = UUID.randomUUID().toString()
@@ -149,7 +157,7 @@ object ProtoBackupImport : ProtoBackupBase() {
         updateRestoreState(restoreId, BackupRestoreState.Idle)
 
         GlobalScope.launch {
-            runRestore(userId, restoreId, flags, syncMode, load)
+            runRestore(userId, restoreId, flags, syncMode, tracking, load)
         }
 
         return restoreId
@@ -168,12 +176,13 @@ object ProtoBackupImport : ProtoBackupBase() {
         restoreId: String,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        tracking: SyncTracking = SyncTracking.RECEIVE,
         load: () -> Backup,
     ): ValidationResult =
         backupMutex.withLock {
             try {
                 logger.info { "restore($restoreId): restoring..." }
-                performRestore(userId, restoreId, load(), flags, syncMode)
+                performRestore(userId, restoreId, load(), flags, syncMode, tracking)
             } catch (e: Exception) {
                 logger.error(e) { "restore($restoreId): failed due to" }
 
@@ -249,7 +258,9 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
         syncMode: SyncRestoreMode,
+        tracking: SyncTracking,
     ): ValidationResult {
+        if (!syncMode.isSync && flags.includeManga) SyncYomiSyncService.dropTrackingBaseline(userId)
         val validationResult = validate(userId, backup)
 
         // only users with the MANAGE_SETTINGS permission can change the global server settings
@@ -325,9 +336,11 @@ object ProtoBackupImport : ProtoBackupBase() {
                     errors = errors,
                     flags = flags,
                     syncMode = syncMode,
+                    syncTracking = tracking,
                 )
             }
         }
+        if (syncMode.isSync && errors.isNotEmpty()) restoresWithMangaErrors += id
 
         logger.info {
             """

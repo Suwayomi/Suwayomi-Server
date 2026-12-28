@@ -14,6 +14,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.backup.proto.SyncTracking
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
@@ -54,6 +55,9 @@ object SyncYomiSyncService {
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
+        val tracking: SyncTracking = SyncTracking.RECEIVE,
+        val namesTrackers: Boolean = false,
+        val trackingBaseline: String? = null,
     )
 
     private const val DEVICE_NAME = "Suwayomi Server"
@@ -63,6 +67,12 @@ object SyncYomiSyncService {
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
+    private const val PREF_TRACKING_BASELINE = "tracking_baseline"
+    private const val PREF_TRACKING_BASELINE_ASKED = "tracking_baseline_asked"
+    private const val PREF_KEPT_KINDS = "known_field_kinds"
+    private const val PREF_MERGES_TRACKERS = "server_merges_trackers"
+    private const val PREF_KEEPS_UNSTATED_LISTS = "server_keeps_unstated_lists"
+    private const val PREF_KEPT_KINDS_HOST = "known_field_kinds_host"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 7.days
@@ -151,17 +161,35 @@ object SyncYomiSyncService {
         setSyncState: (SyncManager.SyncState) -> Unit,
     ): SyncResult {
         val backup = syncData.backup ?: return SyncResult(null, changed = false, protocolV2 = true)
+        val host = userConfig.syncYomiHost.value(userId)
+        val apiKey = userConfig.syncYomiApiKey.value(userId)
         val api = api(userId)
 
         submitDeletedChapters(userId, api)
 
         val pendingDeleted = pendingDeletedCategories(userId)
+        val features = featuresOfServer(userId, host, api)
+        val baseline = trackingBaselineId(host, apiKey)
+        val wantsTrackers = features.mergesTrackers && syncData.includesTracking && canNameFields
+        val holdsBaseline = wantsTrackers && holdsTrackingBaseline(userId, baseline)
+        val namesTrackers = holdsBaseline && !syncData.addsManga
+        if (!syncData.includesTracking || (holdsBaseline && syncData.addsManga)) dropTrackingBaseline(userId)
+        val pullsBaseline = wantsTrackers && !holdsBaseline && full
+        val knownFields = knownFieldsHeader(features.keptKinds, userConfig.syncDataCategories.value(userId), namesTrackers)
+        val upload = if (knownFields != null) backup.withServerKeptFields(features.keptKinds, namesTrackers) else backup
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
         val answer =
             try {
                 api.merge(
-                    MergeRequest(backup, syncCursor(userId), full, deletedCategories = pendingDeleted),
+                    MergeRequest(
+                        upload,
+                        syncCursor(userId),
+                        full,
+                        deletedCategories = pendingDeleted,
+                        knownFields = knownFields,
+                        knownTrackers = if (namesTrackers) knownTrackersHeader() else null,
+                    ),
                     onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
                 )
             } catch (e: SyncYomiException) {
@@ -186,11 +214,126 @@ object SyncYomiSyncService {
         logger.debug { "SyncYomi v2 merge done: cursor=${answer.cursor} changed=${answer.changed} fullRequested=${answer.fullRequested}" }
 
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
-        return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
+        return SyncResult(
+            answer.backup,
+            changed = answer.changed,
+            protocolV2 = true,
+            tracking =
+                when {
+                    pullsBaseline -> SyncTracking.BASELINE
+                    namesTrackers && features.keepsUnstatedLists -> SyncTracking.MIRROR
+                    else -> SyncTracking.RECEIVE
+                },
+            namesTrackers = namesTrackers,
+            trackingBaseline = baseline.takeIf { pullsBaseline || namesTrackers },
+        )
+    }
+
+    /**
+     * A tracker named in the header and missing from an upload is unlinked for every device, so the trackers are only
+     * named while the baseline is held: the whole library of this server and key was pulled with tracking on and
+     * restored without an error, for exactly the trackers this build can store.
+     */
+    private fun holdsTrackingBaseline(
+        userId: Int,
+        baseline: String,
+    ): Boolean = syncPreferences.getString("${PREF_TRACKING_BASELINE}_$userId", null) == baseline
+
+    /** A pull that ends with manga left out is not asked for again at once; the next regular full sync retries it. */
+    internal fun settleTrackingBaseline(
+        userId: Int,
+        baseline: String,
+        held: Boolean,
+    ) {
+        if (!held) logger.warn { "Tracking of user $userId syncs one way until every manga of a full sync is restored" }
+        syncPreferences
+            .edit()
+            .apply {
+                if (held) putString("${PREF_TRACKING_BASELINE}_$userId", baseline) else remove("${PREF_TRACKING_BASELINE}_$userId")
+                if (held) {
+                    remove(
+                        "${PREF_TRACKING_BASELINE_ASKED}_$userId",
+                    )
+                } else {
+                    putString("${PREF_TRACKING_BASELINE_ASKED}_$userId", baseline)
+                }
+            }.apply()
+    }
+
+    /** Given up before an answer is restored, and when a backup file brings in manga the server was never asked about. */
+    internal fun dropTrackingBaseline(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_TRACKING_BASELINE}_$userId")
+            .remove("${PREF_TRACKING_BASELINE_ASKED}_$userId")
+            .apply()
+    }
+
+    private fun owesTrackingBaseline(userId: Int): Boolean {
+        val host = userConfig.syncYomiHost.value(userId)
+        if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) return false
+        if (!syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false) ||
+            !userConfig.syncDataTracking.value(userId) ||
+            !userConfig.syncDataManga.value(userId)
+        ) {
+            return false
+        }
+        val baseline = trackingBaselineId(host, userConfig.syncYomiApiKey.value(userId))
+        return !holdsTrackingBaseline(userId, baseline) &&
+            syncPreferences.getString("${PREF_TRACKING_BASELINE_ASKED}_$userId", null) != baseline
+    }
+
+    /**
+     * Read on every sync, since the probe result is kept per host and would miss a server that gained a feature.
+     * An answer that cannot be read is not taken for a server without the features: the last one of this host is used.
+     */
+    private suspend fun featuresOfServer(
+        userId: Int,
+        host: String,
+        api: SyncYomiApi,
+    ): ServerFeatures {
+        val read =
+            try {
+                api.features()
+            } catch (e: IOException) {
+                logger.warn { "SyncYomi capabilities not read: ${e.message}" }
+                null
+            }
+        if (read != null) {
+            syncPreferences
+                .edit()
+                .putString("${PREF_KEPT_KINDS_HOST}_$userId", host)
+                .putStringSet("${PREF_KEPT_KINDS}_$userId", read.keptKinds)
+                .putBoolean("${PREF_MERGES_TRACKERS}_$userId", read.mergesTrackers)
+                .putBoolean("${PREF_KEEPS_UNSTATED_LISTS}_$userId", read.keepsUnstatedLists)
+                .apply()
+            return read
+        }
+        if (syncPreferences.getString("${PREF_KEPT_KINDS_HOST}_$userId", null) != host) {
+            throw SyncYomiException("Failed to read server capabilities")
+        }
+        return ServerFeatures(
+            syncPreferences.getStringSet("${PREF_KEPT_KINDS}_$userId", emptySet()).orEmpty().toSet(),
+            syncPreferences.getBoolean("${PREF_MERGES_TRACKERS}_$userId", false),
+            syncPreferences.getBoolean("${PREF_KEEPS_UNSTATED_LISTS}_$userId", false),
+        )
+    }
+
+    internal fun forgetServerFeatures(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_KEPT_KINDS_HOST}_$userId")
+            .remove("${PREF_KEPT_KINDS}_$userId")
+            .remove("${PREF_MERGES_TRACKERS}_$userId")
+            .remove("${PREF_KEEPS_UNSTATED_LISTS}_$userId")
+            .remove("${PREF_TRACKING_BASELINE}_$userId")
+            .remove("${PREF_TRACKING_BASELINE_ASKED}_$userId")
+            .apply()
     }
 
     suspend fun needsFullSync(userId: Int): Boolean {
         if (!supportsV2(userId)) return true
+        if (owesTrackingBaseline(userId)) return true
         if (syncCursor(userId) == 0L || syncPreferences.getBoolean("${PREF_FULL_REQUESTED}_$userId", false)) return true
         val lastFull = syncPreferences.getLong("${PREF_LAST_FULL_SYNC}_$userId", 0L)
         return lastFull == 0L || Clock.System.now() - Instant.fromEpochMilliseconds(lastFull) > fullSyncInterval
