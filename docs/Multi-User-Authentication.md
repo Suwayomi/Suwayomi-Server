@@ -26,6 +26,16 @@ server.jwtTokenExpiry = "5m"                 # access token lifetime
 server.jwtRefreshExpiry = "60d"              # refresh token lifetime
 ```
 
+## Proposed OpenID Connect sign-in (WIP, #926)
+
+This section describes a proposed extension to `ui_login`. The current login page uses the `login` mutation with a username and password.
+
+- An administrator would configure one trusted HTTPS issuer, a client ID and an exact HTTPS callback URL. A confidential client would authenticate at the token endpoint using its registered method. A public client would send its client ID. The server would check the discovery issuer for an exact match and use the advertised authorization, token and JWKS endpoints over HTTPS.
+- Only visitors could start sign-in. Each attempt would use the Authorization Code flow with the `openid` scope and PKCE S256. The server would generate independent random state, nonce and verifier values, bind them to the initiating browser and expire them after five minutes. The authorization request would include `response_type=code`, `client_id`, `redirect_uri`, `scope=openid`, `state`, `nonce`, `code_challenge` and `code_challenge_method=S256`. The server would require confirmed S256 support from discovery metadata or trusted provider configuration and reject any fallback to plain. The verifier would stay on the server.
+- The callback would require the configured target and exactly one nonempty code or error. It would reject duplicate parameters and missing, expired or mismatched state. The server would check an independent Secure, HttpOnly, SameSite=Lax correlation cookie against the attempt and reject a missing or mismatched cookie. It would consume the attempt atomically before exchanging the code with the original redirect URI and verifier. Cancellation would end the attempt without issuing a session.
+- Before signing the user in, the server would verify the ID token signature using compatible keys from the trusted issuer's JWKS. It would accept only signing algorithms allowed by local policy, provider metadata and the client registration, excluding `none`. It would check the exact issuer, expiry, issuance time, the `nbf` time when present, a valid `sub` and a nonce matching the stored value. The audience must include the client ID and no untrusted parties. The authorized party must match the client ID whenever present and is required for multiple audiences.
+- Only an explicit administrator mapping from the exact issuer and subject to an existing account would authorize sign-in. Email and provider roles would have no effect on access. The callback would redirect to a fixed local WebUI route without credentials in the URL. The WebUI would redeem a short-lived, single-use grant bound to the initiating browser via a same-origin POST protected against CSRF. After confirming visitor status, the server would return its usual access and refresh tokens for that account, preserving local permissions and session revocation.
+
 ## Default admin account
 
 The built-in admin account (user id `1`) mirrors the server auth settings: its username is `server.authUsername` and its password is `server.authPassword` (both fall back to `admin` / `password` when empty).
