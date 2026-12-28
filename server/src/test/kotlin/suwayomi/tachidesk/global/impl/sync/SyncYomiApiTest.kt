@@ -96,6 +96,59 @@ class SyncYomiApiTest {
         }
 
     @Test
+    fun `a merge names the known fields only when it is given them`() =
+        runTest {
+            val server =
+                FakeSyncServer(
+                    reply(200, encoded(backup()), answerHeaders()),
+                    reply(200, encoded(backup()), answerHeaders()),
+                )
+
+            api(server).merge(MergeRequest(backup(), cursor = 1, full = false, knownFields = "manga=1-5;chapter=1-3"))
+            api(server).deltaMerge()
+
+            assertEquals(listOf("manga=1-5;chapter=1-3", null), server.requests.map { it.headers[KNOWN_FIELDS_HEADER] })
+        }
+
+    @Test
+    fun `the kinds a server keeps fields of are read from its capabilities`() =
+        runTest {
+            val server =
+                FakeSyncServer(
+                    reply(200, """{"features":["known-fields"],"knownFields":{"kinds":["manga","chapter"]}}"""),
+                    reply(404),
+                )
+
+            assertEquals(setOf("manga", "chapter"), api(server).keptKinds())
+            assertEquals(emptySet(), api(server).keptKinds())
+            assertEquals(
+                listOf("http://sync.example/api/sync/v2/capabilities", "http://sync.example/api/sync/v2/capabilities"),
+                server.requests.map { it.url.toString() },
+            )
+        }
+
+    @Test
+    fun `capabilities that cannot be read are not taken for a server without the feature`() =
+        runTest {
+            val known = """{"features":["known-fields"],"knownFields":{"kinds":["manga"]}}"""
+            val server =
+                FakeSyncServer(
+                    reply(500),
+                    reply(500),
+                    reply(500),
+                    reply(403),
+                    reply(200, "not json"),
+                    reply(200, known + " ".repeat(BODY_LIMIT_BYTES.toInt())),
+                )
+
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertNull(api(server).keptKinds())
+            assertEquals(6, server.requests.size)
+        }
+
+    @Test
     fun `the answer carries the cursor and the flags`() =
         runTest {
             val server =
