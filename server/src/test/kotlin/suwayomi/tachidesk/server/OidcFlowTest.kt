@@ -18,6 +18,7 @@ import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import io.javalin.Javalin
 import io.javalin.apibuilder.ApiBuilder.path
+import io.javalin.json.JavalinJackson3
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,7 +38,8 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
-import javax.net.ssl.SSLContext
+import java.security.KeyStore
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -51,11 +53,14 @@ class OidcFlowTest : GraphQLTest() {
     private val callback = "$origin/api/auth/oidc/callback"
     private val codes = mutableMapOf<String, Pair<String, String>>()
 
-    private fun serveProvider() {
-        val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
+    private fun serveProvider(trustStore: File) {
+        val cert = HeldCertificate.Builder().rsa2048().addSubjectAlternativeName("127.0.0.1").build()
         val tls = HandshakeCertificates.Builder().heldCertificate(cert).build()
         provider.httpsConfigurator = HttpsConfigurator(tls.sslContext())
-        SSLContext.setDefault(HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build().sslContext())
+        val store = KeyStore.getInstance("PKCS12")
+        store.load(null)
+        store.setCertificateEntry("issuer", cert.certificate)
+        trustStore.outputStream().use { store.store(it, "changeit".toCharArray()) }
         provider.createContext("/") { exchange ->
             val json = when (exchange.requestURI.path) {
                 "/.well-known/openid-configuration" -> """
@@ -100,14 +105,18 @@ class OidcFlowTest : GraphQLTest() {
 
     @Test
     fun signedLoginsStayBoundToTheirBrowserAndAccount() {
-        val originalTls = SSLContext.getDefault()
+        val trustStore = Files.createTempFile("oidc", ".p12").toFile()
+        val originalTls = System.getProperty("javax.net.ssl.trustStore")
+        val originalPassword = System.getProperty("javax.net.ssl.trustStorePassword")
         val originalMode = serverConfig.authMode.value
         val file = File(ApplicationDirs().dataRoot, "oidc.conf")
         check(!file.exists())
         val reader = createTestUser("oidc-reader")
         try {
             serverConfig.authMode.value = AuthMode.UI_LOGIN
-            serveProvider()
+            serveProvider(trustStore)
+            System.setProperty("javax.net.ssl.trustStore", trustStore.path)
+            System.setProperty("javax.net.ssl.trustStorePassword", "changeit")
             file.writeText("""
                 issuer = "$issuer"
                 origin = "$origin"
@@ -115,6 +124,7 @@ class OidcFlowTest : GraphQLTest() {
                 accounts = [{subject = "admin", userId = 1}, {subject = "reader", userId = $reader}]
             """.trimIndent())
             val app = Javalin.create {
+                it.jsonMapper(JavalinJackson3())
                 it.routes.defineCore()
                 it.routes.apiBuilder { path("api/") { GraphQL.defineEndpoints() } }
             }.start("127.0.0.1", 0)
@@ -179,7 +189,11 @@ class OidcFlowTest : GraphQLTest() {
             }
         } finally {
             provider.stop(0)
-            SSLContext.setDefault(originalTls)
+            if (originalTls == null) System.clearProperty("javax.net.ssl.trustStore")
+            else System.setProperty("javax.net.ssl.trustStore", originalTls)
+            if (originalPassword == null) System.clearProperty("javax.net.ssl.trustStorePassword")
+            else System.setProperty("javax.net.ssl.trustStorePassword", originalPassword)
+            trustStore.delete()
             serverConfig.authMode.value = originalMode
             file.delete()
         }
