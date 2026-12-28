@@ -73,7 +73,9 @@ internal class OidcLogin private constructor(
         }
         ctx.cookie(cookie, "", 0)
         require("error" !in query)
-        require(query["iss"]?.single()?.let { it == attempt.metadata.issuer.value } != false)
+        val issuer = query["iss"]?.single()
+        require(issuer != null || !attempt.metadata.supportsAuthorizationResponseIssuerParam())
+        require(issuer == null || issuer == attempt.metadata.issuer.value)
         val code = query.getValue("code").single()
         require(code.isNotBlank())
         val userId = provider.exchange(attempt.metadata, code, attempt.nonce, attempt.verifier)

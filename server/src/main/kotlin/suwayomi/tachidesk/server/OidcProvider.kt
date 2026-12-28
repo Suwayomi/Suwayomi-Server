@@ -30,10 +30,15 @@ import com.typesafe.config.ConfigFactory
 import io.github.reactivecircus.cache4k.Cache
 import okhttp3.ConnectionPool
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.global.model.table.UserAccountTable
 import java.io.File
 import java.net.URI
 import java.time.Instant
@@ -46,7 +51,7 @@ internal class OidcProvider(
     callbackPath: String,
 ) {
     private val config = ConfigFactory.parseFile(file)
-    val origin = config.getString("origin")
+    val origin = config.getString("origin").toHttpUrl().toString().removeSuffix("/")
     private val issuer = Issuer(config.getString("issuer"))
     private val clientId = ClientID(config.getString("clientId"))
     private val secret = if (config.hasPath("clientSecret")) Secret(config.getString("clientSecret")) else null
@@ -62,11 +67,13 @@ internal class OidcProvider(
     }
 
     init {
-        val publicUrl = https(URI(origin))
+        val publicUrl = https(URI(config.getString("origin")))
         require(publicUrl.rawPath.isEmpty() && publicUrl.rawQuery == null)
         require(https(URI(issuer.value)).rawQuery == null)
         require(algorithm in setOf(JWSAlgorithm.RS256, JWSAlgorithm.ES256))
         require(accounts.isNotEmpty() && accounts.size == config.getConfigList("accounts").size)
+        val ids = accounts.values.toSet()
+        require(transaction { UserAccountTable.selectAll().where { UserAccountTable.id inList ids }.count() } == ids.size.toLong())
     }
 
     private fun https(uri: URI): URI {

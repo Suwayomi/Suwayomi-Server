@@ -34,22 +34,35 @@ class OidcLoginTest : ApplicationTest() {
                 issuer = "https://issuer.example"
                 clientId = "reader"
                 origin = "https://reader.example"
-                accounts = [{ issuer = "https://issuer.example", subject = "alice", userId = 2 }]
+                accounts = [{ issuer = "https://issuer.example", subject = "alice", userId = 1 }]
                 """.trimIndent(),
             )
             assertEquals("""{"enabled":true}""", capability())
             rejectsUnsolicitedRequests()
             val settings = file.readText()
             for (invalid in listOf(
-                settings.replace("userId = 2", "userId = 1.9"),
+                settings.replace("userId = 1", "userId = 1.9"),
+                settings.replace("userId = 1", "userId = 2147483647"),
                 settings.replace("subject = \"alice\"", "subject = 123"),
                 settings.replaceFirst("issuer = \"https://issuer.example\"", "issuer = \"https://other.example\""),
             )) {
                 file.writeText(invalid)
                 assertEquals("""{"enabled":false}""", capability())
             }
+            file.writeText(settings)
             serverConfig.authMode.value = AuthMode.NONE
             assertEquals("""{"enabled":false}""", capability())
+            val app = Javalin.create { it.routes.defineCore() }.start("127.0.0.1", 0)
+            try {
+                val base = "http://127.0.0.1:${app.port()}/api/auth/oidc"
+                for (endpoint in listOf("start", "callback", "redeem")) {
+                    val request = Request.Builder().url("$base/$endpoint")
+                    if (endpoint == "redeem") request.post(ByteArray(0).toRequestBody())
+                    client.newCall(request.build()).execute().use { assertEquals(404, it.code) }
+                }
+            } finally {
+                app.stop()
+            }
         } finally {
             file.delete()
             serverConfig.authMode.value = original

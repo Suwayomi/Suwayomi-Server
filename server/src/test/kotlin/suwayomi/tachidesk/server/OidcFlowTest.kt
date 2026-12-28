@@ -49,7 +49,7 @@ class OidcFlowTest : GraphQLTest() {
     private val key = RSAKeyGenerator(2048).keyID("test").generate()
     private val provider = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val issuer = "https://127.0.0.1:${provider.address.port}"
-    private val origin = "https://reader.example"
+    private val origin = "https://reader.example:8443"
     private val callback = "$origin/api/auth/oidc/callback"
     private val codes = mutableMapOf<String, Pair<String, String>>()
     private val exchanges = java.util.concurrent.atomic.AtomicInteger()
@@ -68,6 +68,7 @@ class OidcFlowTest : GraphQLTest() {
                     {"issuer":"$issuer","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token",
                     "jwks_uri":"$issuer/keys","subject_types_supported":["public"],"response_types_supported":["code"],
                     "id_token_signing_alg_values_supported":["RS256"],"code_challenge_methods_supported":["S256"],
+                    "authorization_response_iss_parameter_supported":true,
                     "token_endpoint_auth_methods_supported":["none"]}
                 """.trimIndent()
                 "/keys" -> JWKSet(key.toPublicJWK()).toString()
@@ -127,7 +128,7 @@ class OidcFlowTest : GraphQLTest() {
             System.setProperty("javax.net.ssl.trustStorePassword", "changeit")
             file.writeText("""
                 issuer = "$issuer"
-                origin = "$origin"
+                origin = "https://Reader.Example:8443"
                 clientId = "reader"
                 accounts = [{issuer = "$issuer", subject = "admin", userId = 1}, {issuer = "$issuer", subject = "reader", userId = $reader}]
             """.trimIndent())
@@ -150,10 +151,17 @@ class OidcFlowTest : GraphQLTest() {
                     assertEquals(callback, auth.queryParameter("redirect_uri"))
                     assertNull(auth.queryParameter("code_verifier"))
                     codes[code] = auth.queryParameter("code_challenge")!! to auth.queryParameter("nonce")!!
-                    val url = "$root/auth/oidc/callback?code=$code&state=${auth.queryParameter("state")}"
+                    val url = "$root/auth/oidc/callback?code=$code&state=${auth.queryParameter("state")}&iss=$issuer"
                     val request = Request.Builder().url(url).header("Cookie", browser).build()
                     http.newCall(request.newBuilder().removeHeader("Cookie").build()).execute().use {
                         assertEquals("/?oidc=error", it.header("Location"))
+                    }
+                    if (code == "missing-iss" || code == "wrong-iss") {
+                        val invalid = if (code == "missing-iss") url.substringBefore("&iss=") else url.replace("&iss=$issuer", "&iss=https://other.example")
+                        http.newCall(request.newBuilder().url(invalid).build()).execute().use {
+                            assertEquals("/?oidc=error", it.header("Location"))
+                        }
+                        return null
                     }
                     val selector = http.newCall(request).execute().use {
                         val result = (origin + it.header("Location")).toHttpUrl()
@@ -164,9 +172,14 @@ class OidcFlowTest : GraphQLTest() {
                     return selector
                 }
 
-                fun redeem(selector: String, expected: Int, requestOrigin: String = origin): Int? {
+                fun redeem(
+                    selector: String,
+                    expected: Int,
+                    requestOrigin: String = origin,
+                    cookie: String? = cookies.joinToString("; "),
+                ): Int? {
                     val request = Request.Builder().url("$root/auth/oidc/redeem")
-                        .header("Cookie", cookies.joinToString("; "))
+                        .apply { if (cookie != null) header("Cookie", cookie) }
                         .header("Origin", requestOrigin)
                         .header("X-Suwayomi-OIDC", "redeem")
                         .header("X-Suwayomi-OIDC-Attempt", selector)
@@ -185,10 +198,15 @@ class OidcFlowTest : GraphQLTest() {
 
                 val first = complete("admin")!!
                 val second = complete("reader")!!
+                assertNull(redeem(first, 401, cookie = null))
+                assertNull(redeem(first, 401, cookie = cookies.last()))
+                assertNull(redeem(second, 401, cookie = cookies.first()))
                 assertNull(redeem(first, 401, "https://other.example"))
                 assertEquals(reader, redeem(second, 200))
                 assertEquals(1, redeem(first, 200))
                 assertNull(redeem(first, 401))
+                assertNull(complete("missing-iss"))
+                assertNull(complete("wrong-iss"))
                 for (failure in listOf("nonce", "issuer", "audience", "azp", "expired", "signature", "unknown")) {
                     assertNull(complete(failure))
                 }
