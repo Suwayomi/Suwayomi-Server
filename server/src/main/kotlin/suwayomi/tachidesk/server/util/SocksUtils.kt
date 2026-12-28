@@ -8,7 +8,6 @@ package suwayomi.tachidesk.server.util
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import okhttp3.HttpUrl
-import suwayomi.tachidesk.server.ServerConfig
 import suwayomi.tachidesk.server.serverConfig
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -23,19 +22,16 @@ private data class SocksProxyConfig(
     val port: Int,
 )
 
-private fun currentServerConfig(): ServerConfig? = runCatching { serverConfig }.getOrNull()
-
 private fun resolveSocksProxyConfig(): SocksProxyConfig? {
-    val config = currentServerConfig() ?: return null
-    if (!config.socksProxyEnabled.value) return null
+    if (!serverConfig.socksProxyEnabled.value) return null
 
-    val version = config.socksProxyVersion.value
+    val version = serverConfig.socksProxyVersion.value
     if (version != 4 && version != 5) {
         error("Unsupported SOCKS proxy version: $version")
     }
 
-    val host = config.socksProxyHost.value
-    val port = config.socksProxyPort.value
+    val host = serverConfig.socksProxyHost.value
+    val port = serverConfig.socksProxyPort.value
 
     val portNumber =
         port
@@ -83,7 +79,7 @@ internal object SocksProxySelector : ProxySelector() {
             throw IllegalArgumentException("URI can't be null")
         }
 
-        if (currentServerConfig()?.socksProxyEnabled?.value != true) {
+        if (!serverConfig.socksProxyEnabled.value) {
             return ProxySelector.getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
         }
 
@@ -100,7 +96,7 @@ internal object SocksProxySelector : ProxySelector() {
         sa: SocketAddress?,
         ioe: IOException?,
     ) {
-        if (currentServerConfig()?.socksProxyEnabled?.value != true) {
+        if (!serverConfig.socksProxyEnabled.value) {
             ProxySelector.getDefault()?.connectFailed(uri, sa, ioe)
         }
     }
