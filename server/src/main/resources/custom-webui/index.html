@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Suwayomi — Manga Reader</title>
+<meta name="description" content="Modern custom WebUI for Suwayomi-Server with continuous scroll reading and PDF export"/>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230c0d1a'/%3E%3Cpath d='M16 17h14c3 0 5 2 5 5v25c-2-2-4.5-3-8-3H16V17zm32 0H34c-3 0-5 2-5 5v25c2-2 4.5-3 8-3h11V17z' fill='none' stroke='%237c5cff' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E"/>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#06070d;--bg2:#0a0b14;--card:rgba(17,18,30,0.82);--card-solid:#121322;
+  --input:#080912;--hover:rgba(139,108,246,0.08);
+  --border:rgba(130,130,175,0.16);--border-light:rgba(165,150,235,0.28);
+  --text:#eef0f8;--dim:#7d809e;--dim2:#525572;
+  --accent:#7c5cff;--accent2:#a78bfa;--accent3:#d8b4fe;--accent-glow:rgba(124,92,255,0.16);
+  --danger:#f43f5e;--success:#10b981;--warn:#f59e0b;
+  --radius:14px;--radius-lg:18px;
+  --font:system-ui,-apple-system,'Segoe UI','Helvetica Neue',sans-serif;
+  --shadow:0 12px 40px rgba(0,0,0,0.48),inset 0 1px 0 rgba(255,255,255,0.04);
+  --shadow-sm:0 4px 18px rgba(0,0,0,0.3);
+}
+html{height:100%;overflow:hidden}
+body{font-family:var(--font);background:var(--bg);color:var(--text);height:100%;overflow:hidden;-webkit-font-smoothing:antialiased}
+body::before{content:'';position:fixed;inset:0;background:
+  radial-gradient(ellipse 65% 50% at 15% 10%,rgba(124,92,255,0.08) 0%,transparent 60%),
+  radial-gradient(ellipse 55% 45% at 88% 85%,rgba(56,189,248,0.05) 0%,transparent 60%);
+  pointer-events:none;z-index:0}
+
+/* Scrollbar */
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(124,92,255,0.3);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:rgba(124,92,255,0.5)}
+
+/* Layout */
+.app{display:flex;height:100vh;position:relative;z-index:1}
+
+/* Sidebar */
+.sidebar{
+  width:260px;min-width:220px;
+  display:flex;flex-direction:column;
+  background:rgba(10,11,20,0.92);
+  backdrop-filter:blur(20px);
+  border-right:1px solid var(--border);
+  transition:width .3s ease;
+  position:relative;z-index:10;
+}
+.sidebar.collapsed{width:60px;min-width:60px}
+.sidebar.collapsed .sidebar-label,.sidebar.collapsed .nav-text,.sidebar.collapsed .sidebar-search{display:none}
+.sidebar.collapsed .nav-item{justify-content:center;padding:12px}
+
+.sidebar-header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:16px;border-bottom:1px solid var(--border);
+  background:rgba(8,9,16,0.6);
+}
+.logo{display:flex;align-items:center;gap:10px;cursor:pointer}
+.logo-icon{
+  width:36px;height:36px;display:flex;align-items:center;justify-content:center;
+  border-radius:10px;
+  background:linear-gradient(145deg,rgba(124,92,255,0.3),rgba(167,139,250,0.08));
+  border:1px solid rgba(192,132,252,0.35);
+  box-shadow:0 4px 16px rgba(124,92,255,0.25);
+  flex-shrink:0;
+}
+.logo-icon svg{width:20px;height:20px}
+.sidebar-label{font-size:15px;font-weight:700;letter-spacing:-0.3px}
+.sidebar-toggle{
+  background:none;border:none;color:var(--dim);cursor:pointer;
+  padding:6px;border-radius:8px;transition:all .2s;
+}
+.sidebar-toggle:hover{color:var(--text);background:var(--hover)}
+
+.sidebar-search{padding:12px 14px}
+.sidebar-search input{
+  width:100%;padding:9px 12px;border-radius:10px;
+  background:var(--input);border:1px solid var(--border);
+  color:var(--text);font-size:13px;outline:none;transition:border .2s;
+}
+.sidebar-search input:focus{border-color:var(--accent)}
+.sidebar-search input::placeholder{color:var(--dim2)}
+
+.sidebar-nav{flex:1;overflow-y:auto;padding:8px}
+.nav-item{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 14px;border-radius:10px;cursor:pointer;
+  color:var(--dim);font-size:13px;font-weight:500;
+  transition:all .2s;
+}
+.nav-item:hover{color:var(--text);background:var(--hover)}
+.nav-item.active{color:var(--accent2);background:var(--accent-glow);border:1px solid rgba(124,92,255,0.2)}
+.nav-item svg{width:18px;height:18px;flex-shrink:0}
+.nav-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.nav-section{padding:14px 14px 6px;font-size:10px;font-weight:700;color:var(--dim2);text-transform:uppercase;letter-spacing:1.2px}
+
+/* Main */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+
+/* Topbar */
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 24px;border-bottom:1px solid var(--border);
+  background:rgba(10,11,20,0.5);backdrop-filter:blur(16px);
+  min-height:56px;
+}
+.topbar-title{font-size:16px;font-weight:700;letter-spacing:-0.3px}
+.topbar-actions{display:flex;align-items:center;gap:8px}
+.topbar-btn{
+  display:flex;align-items:center;gap:6px;
+  padding:7px 14px;border-radius:10px;
+  background:var(--card);border:1px solid var(--border);
+  color:var(--dim);font-size:12px;font-weight:600;cursor:pointer;
+  transition:all .2s;
+}
+.topbar-btn:hover{color:var(--text);border-color:var(--border-light);background:var(--hover)}
+.topbar-btn.primary{
+  background:linear-gradient(135deg,var(--accent),rgba(124,92,255,0.7));
+  border-color:rgba(167,139,250,0.4);color:#fff;
+}
+.topbar-btn.primary:hover{box-shadow:0 4px 20px rgba(124,92,255,0.4)}
+.topbar-btn svg{width:14px;height:14px}
+
+/* Content area */
+.content{flex:1;overflow-y:auto;padding:24px}
+
+/* Library grid */
+.manga-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(160px,1fr));
+  gap:16px;
+}
+.manga-card{
+  position:relative;border-radius:var(--radius);overflow:hidden;
+  background:var(--card);border:1px solid var(--border);
+  cursor:pointer;transition:all .25s ease;
+  aspect-ratio:2/3;
+}
+.manga-card:hover{transform:translateY(-4px);border-color:var(--border-light);box-shadow:var(--shadow)}
+.manga-card img{width:100%;height:100%;object-fit:cover;display:block}
+.manga-card .overlay{
+  position:absolute;bottom:0;left:0;right:0;
+  padding:10px 12px;
+  background:linear-gradient(transparent,rgba(6,7,13,0.92));
+}
+.manga-card .manga-title{font-size:12px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.manga-card .badge{
+  position:absolute;top:8px;right:8px;
+  padding:2px 8px;border-radius:6px;
+  background:rgba(124,92,255,0.85);
+  font-size:10px;font-weight:700;color:#fff;
+  backdrop-filter:blur(4px);
+}
+
+/* Manga detail */
+.manga-detail{max-width:900px;margin:0 auto}
+.manga-hero{display:flex;gap:24px;margin-bottom:28px}
+.manga-cover{width:200px;min-width:200px;border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow)}
+.manga-cover img{width:100%;display:block}
+.manga-info{flex:1;display:flex;flex-direction:column;gap:8px}
+.manga-info h1{font-size:24px;font-weight:800;letter-spacing:-0.5px;line-height:1.2}
+.manga-info .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.meta-tag{padding:4px 10px;border-radius:8px;background:var(--accent-glow);border:1px solid rgba(124,92,255,0.2);font-size:11px;color:var(--accent2);font-weight:600}
+.manga-desc{font-size:13px;color:var(--dim);line-height:1.6;margin-top:8px;max-height:120px;overflow-y:auto}
+
+.chapter-list{display:flex;flex-direction:column;gap:4px}
+.chapter-header{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:8px}
+.chapter-header h2{font-size:16px;font-weight:700}
+.chapter-item{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;border-radius:10px;cursor:pointer;
+  transition:all .2s;
+}
+.chapter-item:hover{background:var(--hover)}
+.chapter-item.read{opacity:0.5}
+.chapter-name{font-size:13px;font-weight:500}
+.chapter-date{font-size:11px;color:var(--dim2)}
+
+/* Reader */
+.reader-view{
+  position:fixed;inset:0;z-index:100;
+  background:var(--bg);
+  display:flex;flex-direction:column;
+}
+.reader-topbar{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:10px 20px;
+  background:rgba(10,11,20,0.95);
+  border-bottom:1px solid var(--border);
+  backdrop-filter:blur(16px);
+  z-index:10;
+  transition:transform .3s;
+}
+.reader-topbar.hidden{transform:translateY(-100%)}
+.reader-back{
+  display:flex;align-items:center;gap:8px;
+  background:none;border:none;color:var(--text);cursor:pointer;
+  font-size:13px;font-weight:600;
+}
+.reader-back svg{width:18px;height:18px}
+.reader-title{font-size:13px;color:var(--dim);text-align:center;flex:1}
+.reader-controls{display:flex;gap:6px}
+
+.reader-scroll{
+  flex:1;overflow-y:auto;
+  display:flex;flex-direction:column;align-items:center;
+  background:#000;
+}
+.reader-scroll img{
+  width:100%;max-width:800px;display:block;
+}
+.reader-scroll .page-loading{
+  width:100%;max-width:800px;min-height:400px;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--dim);font-size:13px;
+}
+
+.reader-progress{
+  position:fixed;bottom:0;left:0;right:0;height:3px;
+  background:rgba(255,255,255,0.05);z-index:101;
+}
+.reader-progress-bar{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent3));transition:width .2s;border-radius:0 2px 2px 0}
+
+/* Sources */
+.source-list{display:flex;flex-direction:column;gap:8px}
+.source-item{
+  display:flex;align-items:center;gap:14px;
+  padding:14px 18px;border-radius:var(--radius);
+  background:var(--card);border:1px solid var(--border);
+  cursor:pointer;transition:all .2s;
+}
+.source-item:hover{border-color:var(--border-light);background:var(--hover)}
+.source-icon{width:40px;height:40px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.source-icon img{width:100%;height:100%;object-fit:cover}
+.source-name{font-size:14px;font-weight:600}
+.source-lang{font-size:11px;color:var(--dim2)}
+
+/* Search results */
+.search-results{display:flex;flex-direction:column;gap:8px}
+.search-manga{
+  display:flex;gap:14px;padding:14px;border-radius:var(--radius);
+  background:var(--card);border:1px solid var(--border);
+  cursor:pointer;transition:all .2s;
+}
+.search-manga:hover{border-color:var(--border-light)}
+.search-manga img{width:60px;height:85px;object-fit:cover;border-radius:8px;flex-shrink:0}
+.search-manga .info{flex:1;min-width:0}
+.search-manga .info h3{font-size:13px;font-weight:600;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.search-manga .info p{font-size:11px;color:var(--dim);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* Downloads */
+.download-list{display:flex;flex-direction:column;gap:6px}
+.download-item{
+  display:flex;align-items:center;gap:14px;
+  padding:12px 16px;border-radius:10px;
+  background:var(--card);border:1px solid var(--border);
+}
+.download-item .dl-info{flex:1;min-width:0}
+.download-item .dl-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.download-item .dl-chapter{font-size:11px;color:var(--dim)}
+.dl-progress{width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,0.05);margin-top:6px;overflow:hidden}
+.dl-progress-bar{height:100%;background:var(--accent);border-radius:2px;transition:width .3s}
+
+/* Settings */
+.settings-section{margin-bottom:24px}
+.settings-section h3{font-size:14px;font-weight:700;margin-bottom:12px;color:var(--accent2)}
+.setting-row{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;border-radius:10px;
+  background:var(--card);border:1px solid var(--border);
+  margin-bottom:6px;
+}
+.setting-label{font-size:13px;font-weight:500}
+.setting-value{font-size:12px;color:var(--dim)}
+
+/* PDF modal */
+.modal-overlay{
+  position:fixed;inset:0;z-index:200;
+  background:rgba(0,0,0,0.7);
+  display:flex;align-items:center;justify-content:center;
+  backdrop-filter:blur(4px);
+}
+.modal{
+  background:var(--card-solid);border:1px solid var(--border);
+  border-radius:var(--radius-lg);padding:28px;
+  min-width:380px;max-width:480px;
+  box-shadow:var(--shadow);
+}
+.modal h2{font-size:18px;font-weight:700;margin-bottom:16px}
+.modal-progress{margin:16px 0}
+.modal-progress-bar{height:6px;border-radius:3px;background:rgba(255,255,255,0.05);overflow:hidden}
+.modal-progress-fill{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent3));transition:width .3s}
+.modal-status{font-size:12px;color:var(--dim);margin-top:8px}
+.modal-actions{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
+
+/* Toast */
+.toast{
+  position:fixed;bottom:20px;right:20px;z-index:300;
+  padding:12px 20px;border-radius:12px;
+  background:var(--card-solid);border:1px solid var(--border);
+  font-size:13px;font-weight:500;
+  box-shadow:var(--shadow);
+  transform:translateY(100px);opacity:0;
+  transition:all .3s ease;
+}
+.toast.show{transform:translateY(0);opacity:1}
+.toast.success{border-color:rgba(16,185,129,0.4)}
+.toast.error{border-color:rgba(244,63,94,0.4)}
+
+/* Loading spinner */
+.spinner{
+  width:32px;height:32px;border-radius:50%;
+  border:3px solid rgba(124,92,255,0.15);
+  border-top-color:var(--accent);
+  animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.loading-center{display:flex;align-items:center;justify-content:center;padding:60px;flex-direction:column;gap:12px;color:var(--dim);font-size:13px}
+
+/* Empty state */
+.empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:80px 20px;color:var(--dim)}
+.empty-state svg{width:48px;height:48px;margin-bottom:16px;opacity:.4}
+.empty-state p{font-size:14px}
+
+/* Responsive */
+@media(max-width:768px){
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:50;transform:translateX(-100%);transition:transform .3s}
+  .sidebar.open{transform:translateX(0)}
+  .sidebar-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:49;display:none}
+  .sidebar-overlay.show{display:block}
+  .manga-grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+  .manga-hero{flex-direction:column;align-items:center;text-align:center}
+  .manga-cover{width:150px;min-width:150px}
+}
+</style>
+</head>
+<body>
+
+<div id="app"></div>
+
+<script>
+// ═══════════════════════════════════════════════
+// Suwayomi Modern UI — Single File Application
+// ═══════════════════════════════════════════════
+
+const API = '/api/graphql';
+const BASE = location.origin;
+
+// State
+const state = {
+  view: 'library', // library, manga, reader, sources, source-browse, downloads, settings
+  manga: null,
+  chapters: [],
+  currentChapter: null,
+  pages: [],
+  library: [],
+  sources: [],
+  sourceMangas: [],
+  downloads: { queue: [] },
+  searchQuery: '',
+  sourceSearchQuery: '',
+  currentSource: null,
+  readerUIVisible: true,
+  sidebarCollapsed: false,
+  sidebarOpen: false,
+  loading: false,
+  pdfModal: null,
+};
+
+// GraphQL helper
+async function gql(query, variables = {}) {
+  const r = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  const j = await r.json();
+  if (j.errors) console.error('GraphQL errors:', j.errors);
+  return j.data;
+}
+
+// ─── Data fetching ───
+
+async function fetchLibrary() {
+  state.loading = true;
+  render();
+  const data = await gql(`{
+    mangas(condition: { inLibrary: true }, orderBy: TITLE, orderByType: ASC) {
+      nodes {
+        id title thumbnailUrl artist author description genre status
+        chapters { totalCount }
+        firstUnreadChapter { id }
+      }
+    }
+  }`);
+  state.library = data?.mangas?.nodes || [];
+  state.loading = false;
+  render();
+}
+
+async function fetchManga(id) {
+  state.loading = true;
+  render();
+  const data = await gql(`query($id:Int!){
+    manga(id:$id){
+      id title thumbnailUrl artist author description genre status realUrl
+      chapters { totalCount }
+    }
+  }`, { id });
+  state.manga = data?.manga;
+  await fetchChapters(id);
+  state.loading = false;
+  render();
+}
+
+async function fetchChapters(mangaId) {
+  const data = await gql(`query($mangaId:Int!){
+    chapters(condition:{mangaId:$mangaId}, orderBy:SOURCE_ORDER, orderByType:DESC) {
+      nodes {
+        id name chapterNumber sourceOrder mangaId pageCount
+        isRead isBookmarked isDownloaded uploadDate scanlator
+      }
+    }
+  }`, { mangaId });
+  state.chapters = data?.chapters?.nodes || [];
+}
+
+async function fetchChapterPages(chapterId) {
+  const data = await gql(`mutation($id:Int!){
+    fetchChapterPages(input:{chapterId:$id}){
+      pages
+      chapter { id name pageCount mangaId sourceOrder }
+    }
+  }`, { id: chapterId });
+  return data?.fetchChapterPages;
+}
+
+async function fetchSources() {
+  state.loading = true;
+  render();
+  const data = await gql(`{
+    sources(condition:{isNsfw:false}, orderBy:NAME, orderByType:ASC) {
+      nodes { id name lang iconUrl isNsfw }
+    }
+  }`);
+  state.sources = data?.sources?.nodes || [];
+  state.loading = false;
+  render();
+}
+
+async function searchSource(sourceId, query) {
+  state.loading = true;
+  render();
+  const data = await gql(`mutation($sourceId:LongString!,$query:String!){
+    fetchSourceManga(input:{source:$sourceId, type:SEARCH, page:1, query:$query}){
+      mangas { id title thumbnailUrl }
+    }
+  }`, { sourceId: String(sourceId), query });
+  state.sourceMangas = data?.fetchSourceManga?.mangas || [];
+  state.loading = false;
+  render();
+}
+
+async function browseSource(sourceId, page = 1) {
+  state.loading = true;
+  render();
+  const data = await gql(`mutation($sourceId:LongString!,$page:Int!){
+    fetchSourceManga(input:{source:$sourceId, type:POPULAR, page:$page}){
+      mangas { id title thumbnailUrl }
+    }
+  }`, { sourceId: String(sourceId), page });
+  state.sourceMangas = data?.fetchSourceManga?.mangas || [];
+  state.loading = false;
+  render();
+}
+
+async function addToLibrary(mangaId) {
+  await gql(`mutation($id:Int!){
+    updateManga(input:{id:$id, patch:{inLibrary:true}}){
+      manga { id inLibrary }
+    }
+  }`, { id: mangaId });
+  showToast('Added to library', 'success');
+}
+
+async function removeFromLibrary(mangaId) {
+  await gql(`mutation($id:Int!){
+    updateManga(input:{id:$id, patch:{inLibrary:false}}){
+      manga { id inLibrary }
+    }
+  }`, { id: mangaId });
+  showToast('Removed from library', 'success');
+}
+
+async function fetchDownloads() {
+  const data = await gql(`{
+    downloadStatus {
+      state
+      queue {
+        state progress tries position
+        chapter { id name mangaId }
+        manga { id title }
+      }
+    }
+  }`);
+  state.downloads = data?.downloadStatus || { queue: [] };
+  render();
+}
+
+// ─── PDF Export ───
+
+async function exportPDF(mangaId, chapterId, chapterName) {
+  state.pdfModal = { status: 'Loading pages...', progress: 0, name: chapterName };
+  render();
+
+  try {
+    const result = await fetchChapterPages(chapterId);
+    if (!result?.pages?.length) {
+      state.pdfModal = null;
+      render();
+      showToast('No pages found', 'error');
+      return;
+    }
+
+    const pages = result.pages;
+    const total = pages.length;
+    state.pdfModal.status = `Downloading ${total} pages...`;
+    state.pdfModal.progress = 5;
+    render();
+
+    // Load jsPDF from CDN
+    if (!window.jspdf) {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js';
+      document.head.appendChild(s);
+      await new Promise((ok, fail) => { s.onload = ok; s.onerror = fail; });
+    }
+
+    const { jsPDF } = window.jspdf;
+    const images = [];
+
+    for (let i = 0; i < pages.length; i++) {
+      state.pdfModal.status = `Downloading page ${i + 1}/${total}...`;
+      state.pdfModal.progress = 5 + (i / total) * 70;
+      render();
+
+      const url = BASE + pages[i];
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const dataUrl = await new Promise(ok => {
+        const reader = new FileReader();
+        reader.onload = () => ok(reader.result);
+        reader.readAsDataURL(blob);
+      });
+
+      const img = new Image();
+      await new Promise((ok, fail) => {
+        img.onload = ok;
+        img.onerror = fail;
+        img.src = dataUrl;
+      });
+      images.push({ dataUrl, w: img.width, h: img.height });
+    }
+
+    state.pdfModal.status = 'Building PDF (continuous scroll)...';
+    state.pdfModal.progress = 80;
+    render();
+
+    // Single continuous page PDF
+    const pdfWidth = 595;
+    let totalHeight = 0;
+    for (const img of images) {
+      totalHeight += (img.h / img.w) * pdfWidth;
+    }
+
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: [pdfWidth, totalHeight] });
+    let yOffset = 0;
+    for (let i = 0; i < images.length; i++) {
+      const img = images[i];
+      const h = (img.h / img.w) * pdfWidth;
+      const fmt = img.dataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+      doc.addImage(img.dataUrl, fmt, 0, yOffset, pdfWidth, h);
+      yOffset += h;
+
+      state.pdfModal.progress = 80 + (i / images.length) * 18;
+      render();
+    }
+
+    state.pdfModal.status = 'Saving...';
+    state.pdfModal.progress = 99;
+    render();
+
+    const safeName = chapterName.replace(/[^a-zA-Z0-9_\-. ]/g, '_');
+    doc.save(`${safeName}.pdf`);
+
+    state.pdfModal.progress = 100;
+    state.pdfModal.status = 'Done!';
+    render();
+
+    setTimeout(() => { state.pdfModal = null; render(); }, 1500);
+  } catch (e) {
+    console.error('PDF export failed:', e);
+    state.pdfModal = null;
+    render();
+    showToast('PDF export failed: ' + e.message, 'error');
+  }
+}
+
+// ─── Toast ───
+let toastTimer;
+function showToast(msg, type = '') {
+  clearTimeout(toastTimer);
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.className = 'toast ' + type + ' show';
+  toastTimer = setTimeout(() => t.className = 'toast', 3000);
+}
+
+// ─── Icons ───
+const icons = {
+  library: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  sources: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>',
+  collapse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+  add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+};
+
+// ─── Render ───
+
+function render() {
+  const app = document.getElementById('app');
+  if (state.view === 'reader' && state.currentChapter) {
+    app.innerHTML = renderReader();
+    setupReader();
+  } else {
+    app.innerHTML = `
+      <div class="app">
+        <div class="sidebar-overlay ${state.sidebarOpen ? 'show' : ''}" onclick="closeSidebar()"></div>
+        ${renderSidebar()}
+        <div class="main">
+          ${renderTopbar()}
+          <div class="content">${renderContent()}</div>
+        </div>
+      </div>
+      ${state.pdfModal ? renderPDFModal() : ''}
+      <div id="toast" class="toast"></div>
+    `;
+  }
+}
+
+function renderSidebar() {
+  const c = state.sidebarCollapsed;
+  const navItems = [
+    { id: 'library', icon: icons.library, text: 'Library' },
+    { id: 'sources', icon: icons.sources, text: 'Sources' },
+    { id: 'downloads', icon: icons.download, text: 'Downloads' },
+    { id: 'settings', icon: icons.settings, text: 'Settings' },
+  ];
+  return `
+    <div class="sidebar ${c ? 'collapsed' : ''} ${state.sidebarOpen ? 'open' : ''}">
+      <div class="sidebar-header">
+        <div class="logo" onclick="navigate('library')">
+          <div class="logo-icon">
+            <svg viewBox="0 0 64 64"><path d="M16 17h14c3 0 5 2 5 5v25c-2-2-4.5-3-8-3H16V17zm32 0H34c-3 0-5 2-5 5v25c2-2 4.5-3 8-3h11V17z" fill="none" stroke="#d8b4fe" stroke-width="4" stroke-linejoin="round"/></svg>
+          </div>
+          <span class="sidebar-label">Suwayomi</span>
+        </div>
+        <button class="sidebar-toggle" onclick="toggleSidebar()">${c ? icons.expand : icons.collapse}</button>
+      </div>
+      <div class="sidebar-search">
+        <input type="text" placeholder="Search library..." value="${esc(state.searchQuery)}" oninput="onSearchInput(this.value)"/>
+      </div>
+      <div class="sidebar-nav">
+        <div class="nav-section">Menu</div>
+        ${navItems.map(n => `
+          <div class="nav-item ${state.view === n.id ? 'active' : ''}" onclick="navigate('${n.id}')">
+            ${n.icon}<span class="nav-text">${n.text}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderTopbar() {
+  let title = '';
+  let actions = '';
+  const menuBtn = `<button class="topbar-btn" onclick="openSidebar()" style="display:none" id="mobile-menu">${icons.menu}</button>`;
+
+  if (state.view === 'library') {
+    title = 'Library';
+    actions = `<button class="topbar-btn" onclick="fetchLibrary()">${icons.refresh} Refresh</button>`;
+  } else if (state.view === 'manga' && state.manga) {
+    title = state.manga.title;
+    actions = `
+      <button class="topbar-btn" onclick="navigate('library')">${icons.back} Back</button>
+      <button class="topbar-btn primary" onclick="exportAllChaptersPDF()">
+        ${icons.pdf} PDF Export
+      </button>
+    `;
+  } else if (state.view === 'sources') {
+    title = 'Sources';
+  } else if (state.view === 'source-browse') {
+    title = state.currentSource?.name || 'Browse';
+    actions = `<button class="topbar-btn" onclick="navigate('sources')">${icons.back} Back</button>`;
+  } else if (state.view === 'downloads') {
+    title = 'Downloads';
+    actions = `<button class="topbar-btn" onclick="fetchDownloads()">${icons.refresh} Refresh</button>`;
+  } else if (state.view === 'settings') {
+    title = 'Settings';
+  }
+
+  return `
+    <div class="topbar">
+      <div style="display:flex;align-items:center;gap:12px">
+        ${menuBtn}
+        <div class="topbar-title">${esc(title)}</div>
+      </div>
+      <div class="topbar-actions">${actions}</div>
+    </div>
+  `;
+}
+
+function renderContent() {
+  if (state.loading) {
+    return '<div class="loading-center"><div class="spinner"></div>Loading...</div>';
+  }
+
+  switch (state.view) {
+    case 'library': return renderLibrary();
+    case 'manga': return renderMangaDetail();
+    case 'sources': return renderSources();
+    case 'source-browse': return renderSourceBrowse();
+    case 'downloads': return renderDownloads();
+    case 'settings': return renderSettings();
+    default: return renderLibrary();
+  }
+}
+
+function renderLibrary() {
+  let list = state.library;
+  if (state.searchQuery) {
+    const q = state.searchQuery.toLowerCase();
+    list = list.filter(m => m.title.toLowerCase().includes(q));
+  }
+  if (!list.length) {
+    return `<div class="empty-state">${icons.library}<p>No manga in library${state.searchQuery ? ' matching search' : '. Browse sources to add some!'}</p></div>`;
+  }
+  return `<div class="manga-grid">
+    ${list.map(m => `
+      <div class="manga-card" onclick="openManga(${m.id})">
+        <img src="${BASE}/api/v1/manga/${m.id}/thumbnail" alt="${esc(m.title)}" loading="lazy" onerror="this.style.display='none'"/>
+        <div class="overlay"><div class="manga-title">${esc(m.title)}</div></div>
+        ${m.chapters?.totalCount ? `<div class="badge">${m.chapters.totalCount}</div>` : ''}
+      </div>
+    `).join('')}
+  </div>`;
+}
+
+function renderMangaDetail() {
+  const m = state.manga;
+  if (!m) return '<div class="loading-center"><div class="spinner"></div></div>';
+
+  const genres = (m.genre || []).map(g => `<span class="meta-tag">${esc(g)}</span>`).join('');
+  const statusMap = { ONGOING: 'Ongoing', COMPLETED: 'Completed', LICENSED: 'Licensed', PUBLISHING_FINISHED: 'Finished', CANCELLED: 'Cancelled', ON_HIATUS: 'Hiatus' };
+
+  return `
+    <div class="manga-detail">
+      <div class="manga-hero">
+        <div class="manga-cover">
+          <img src="${BASE}/api/v1/manga/${m.id}/thumbnail" alt="${esc(m.title)}" onerror="this.style.display='none'"/>
+        </div>
+        <div class="manga-info">
+          <h1>${esc(m.title)}</h1>
+          ${m.author ? `<div style="font-size:13px;color:var(--dim)">by ${esc(m.author)}${m.artist && m.artist !== m.author ? ' / ' + esc(m.artist) : ''}</div>` : ''}
+          <div style="font-size:12px;color:var(--accent2);font-weight:600">${statusMap[m.status] || m.status || 'Unknown'}</div>
+          <div class="meta">${genres}</div>
+          ${m.description ? `<div class="manga-desc">${esc(m.description)}</div>` : ''}
+          <div style="display:flex;gap:8px;margin-top:auto">
+            <button class="topbar-btn primary" onclick="addToLibrary(${m.id})">
+              ${icons.add} Add to Library
+            </button>
+            <button class="topbar-btn" onclick="fetchChaptersManga(${m.id})">
+              ${icons.refresh} Refresh chapters
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="chapter-header">
+        <h2>Chapters (${state.chapters.length})</h2>
+      </div>
+      <div class="chapter-list">
+        ${state.chapters.map(ch => `
+          <div class="chapter-item ${ch.isRead ? 'read' : ''}" onclick="openReader(${ch.id})">
+            <div>
+              <div class="chapter-name">${esc(ch.name)}</div>
+              ${ch.scanlator ? `<div style="font-size:11px;color:var(--dim2);margin-top:2px">${esc(ch.scanlator)}</div>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <button class="topbar-btn" onclick="event.stopPropagation();exportPDF(${ch.mangaId},${ch.id},'${esc(ch.name).replace(/'/g, "\\'")}')" title="Export PDF">
+                ${icons.pdf}
+              </button>
+              <div class="chapter-date">${ch.uploadDate ? new Date(ch.uploadDate).toLocaleDateString() : ''}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderSources() {
+  if (!state.sources.length) {
+    return `<div class="empty-state">${icons.sources}<p>No sources found. Install extensions first.</p></div>`;
+  }
+  return `<div class="source-list">
+    ${state.sources.map(s => `
+      <div class="source-item" onclick="openSource('${s.id}','${esc(s.name).replace(/'/g,"\\'")}','${esc(s.lang)}')">
+        <div class="source-icon">
+          ${s.iconUrl ? `<img src="${BASE}${s.iconUrl}" onerror="this.parentElement.textContent='${esc(s.name).charAt(0)}'"/>` : `<span style="font-size:18px;font-weight:700">${esc(s.name).charAt(0)}</span>`}
+        </div>
+        <div>
+          <div class="source-name">${esc(s.name)}</div>
+          <div class="source-lang">${esc(s.lang || 'all')}</div>
+        </div>
+      </div>
+    `).join('')}
+  </div>`;
+}
+
+function renderSourceBrowse() {
+  const searchBar = `
+    <div style="margin-bottom:16px">
+      <form onsubmit="event.preventDefault();doSourceSearch()">
+        <input type="text" id="source-search-input" placeholder="Search ${esc(state.currentSource?.name || 'source')}..."
+          value="${esc(state.sourceSearchQuery)}"
+          style="width:100%;padding:10px 14px;border-radius:10px;background:var(--input);border:1px solid var(--border);color:var(--text);font-size:13px;outline:none"/>
+      </form>
+    </div>
+  `;
+
+  if (!state.sourceMangas.length && !state.loading) {
+    return searchBar + `<div class="empty-state">${icons.search}<p>Search for manga above or browse popular titles.</p>
+      <button class="topbar-btn" style="margin-top:12px" onclick="browseSourcePopular()">Browse Popular</button>
+    </div>`;
+  }
+
+  return searchBar + `<div class="manga-grid">
+    ${state.sourceMangas.map(m => `
+      <div class="manga-card" onclick="openManga(${m.id})">
+        <img src="${BASE}/api/v1/manga/${m.id}/thumbnail" alt="${esc(m.title)}" loading="lazy" onerror="this.style.display='none'"/>
+        <div class="overlay"><div class="manga-title">${esc(m.title)}</div></div>
+      </div>
+    `).join('')}
+  </div>`;
+}
+
+function renderDownloads() {
+  const q = state.downloads?.queue || [];
+  if (!q.length) {
+    return `<div class="empty-state">${icons.download}<p>No active downloads.</p></div>`;
+  }
+  return `<div class="download-list">
+    ${q.map(d => `
+      <div class="download-item">
+        <div class="dl-info">
+          <div class="dl-title">${esc(d.manga?.title || 'Unknown')}</div>
+          <div class="dl-chapter">${esc(d.chapter?.name || '')}</div>
+          <div class="dl-progress"><div class="dl-progress-bar" style="width:${d.progress || 0}%"></div></div>
+        </div>
+        <div style="font-size:11px;color:var(--dim);min-width:50px;text-align:right">${d.state || ''}</div>
+      </div>
+    `).join('')}
+  </div>`;
+}
+
+function renderSettings() {
+  return `
+    <div style="max-width:600px;margin:0 auto">
+      <div class="settings-section">
+        <h3>About</h3>
+        <div class="setting-row">
+          <span class="setting-label">UI Version</span>
+          <span class="setting-value">Custom Modern UI v1.0</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">Reading Mode</span>
+          <span class="setting-value">Continuous Scroll (Webtoon)</span>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Server</h3>
+        <div class="setting-row">
+          <span class="setting-label">Server URL</span>
+          <span class="setting-value">${location.origin}</span>
+        </div>
+        <div class="setting-row" style="cursor:pointer" onclick="updateLibraryFromServer()">
+          <span class="setting-label">Update Library</span>
+          <span class="setting-value" style="color:var(--accent2)">Tap to update</span>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>PDF Export</h3>
+        <div class="setting-row">
+          <span class="setting-label">Format</span>
+          <span class="setting-value">Single continuous page (like MangaSnap)</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ─── Reader ───
+
+function renderReader() {
+  return `
+    <div class="reader-view" onclick="toggleReaderUI()">
+      <div class="reader-topbar ${state.readerUIVisible ? '' : 'hidden'}" onclick="event.stopPropagation()">
+        <button class="reader-back" onclick="closeReader()">
+          ${icons.back} <span>Back</span>
+        </button>
+        <div class="reader-title">${esc(state.currentChapter?.name || 'Reading')}</div>
+        <div class="reader-controls">
+          ${state.prevChapter ? `<button class="topbar-btn" onclick="openReader(${state.prevChapter.id})" title="Previous chapter">&larr; Prev</button>` : ''}
+          <button class="topbar-btn" onclick="event.stopPropagation();exportPDF(${state.currentChapter?.mangaId},${state.currentChapter?.id},'${esc(state.currentChapter?.name || '').replace(/'/g, "\\'")}')" title="Export PDF">
+            ${icons.pdf} PDF
+          </button>
+          ${state.nextChapter ? `<button class="topbar-btn" onclick="openReader(${state.nextChapter.id})" title="Next chapter">Next &rarr;</button>` : ''}
+        </div>
+      </div>
+      <div class="reader-scroll" id="reader-scroll" onclick="event.stopPropagation()">
+        ${state.pages.map((p, i) => `
+          <img src="${BASE}${p}" alt="Page ${i + 1}" loading="lazy"/>
+        `).join('')}
+        ${state.pages.length === 0 ? '<div class="page-loading"><div class="spinner"></div></div>' : ''}
+        ${state.nextChapter ? `
+          <div style="padding:40px;text-align:center;width:100%">
+            <button class="topbar-btn primary" onclick="event.stopPropagation();openReader(${state.nextChapter.id})" style="font-size:14px;padding:12px 28px">
+              Next: ${esc(state.nextChapter.name)} &rarr;
+            </button>
+          </div>
+        ` : `
+          <div style="padding:40px;text-align:center;width:100%;color:var(--dim)">
+            <p>End of manga</p>
+            <button class="topbar-btn" onclick="event.stopPropagation();closeReader()" style="margin-top:12px">Back to chapters</button>
+          </div>
+        `}
+      </div>
+      <div class="reader-progress"><div class="reader-progress-bar" id="reader-progress-bar" style="width:0%"></div></div>
+    </div>
+    ${state.pdfModal ? renderPDFModal() : ''}
+    <div id="toast" class="toast"></div>
+  `;
+}
+
+function setupReader() {
+  const scroll = document.getElementById('reader-scroll');
+  if (!scroll) return;
+  scroll.addEventListener('scroll', () => {
+    const pct = scroll.scrollTop / (scroll.scrollHeight - scroll.clientHeight) * 100;
+    const bar = document.getElementById('reader-progress-bar');
+    if (bar) bar.style.width = Math.min(pct, 100) + '%';
+  });
+}
+
+function renderPDFModal() {
+  const m = state.pdfModal;
+  return `
+    <div class="modal-overlay" onclick="state.pdfModal=null;render()">
+      <div class="modal" onclick="event.stopPropagation()">
+        <h2>${icons.pdf} PDF Export</h2>
+        <div style="font-size:13px;color:var(--dim);margin-bottom:8px">${esc(m.name || '')}</div>
+        <div class="modal-progress">
+          <div class="modal-progress-bar"><div class="modal-progress-fill" style="width:${m.progress}%"></div></div>
+        </div>
+        <div class="modal-status">${esc(m.status)}</div>
+        <div class="modal-actions">
+          <button class="topbar-btn" onclick="state.pdfModal=null;render()">Close</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ─── Navigation ───
+
+function navigate(view) {
+  state.view = view;
+  state.sidebarOpen = false;
+  if (view === 'library' && !state.library.length) fetchLibrary();
+  else if (view === 'sources' && !state.sources.length) fetchSources();
+  else if (view === 'downloads') fetchDownloads();
+  else render();
+}
+
+async function openManga(id) {
+  state.view = 'manga';
+  await fetchManga(id);
+}
+
+async function openReader(chapterId) {
+  state.view = 'reader';
+  state.pages = [];
+  state.readerUIVisible = true;
+
+  // Find prev/next chapters
+  const idx = state.chapters.findIndex(c => c.id === chapterId);
+  state.currentChapter = state.chapters[idx] || null;
+  state.prevChapter = idx < state.chapters.length - 1 ? state.chapters[idx + 1] : null;
+  state.nextChapter = idx > 0 ? state.chapters[idx - 1] : null;
+  render();
+
+  const result = await fetchChapterPages(chapterId);
+  if (result) {
+    state.pages = result.pages || [];
+    state.currentChapter = result.chapter || state.currentChapter;
+  }
+  render();
+}
+
+function closeReader() {
+  state.view = 'manga';
+  state.pages = [];
+  state.currentChapter = null;
+  render();
+}
+
+function toggleReaderUI() {
+  state.readerUIVisible = !state.readerUIVisible;
+  const topbar = document.querySelector('.reader-topbar');
+  if (topbar) topbar.classList.toggle('hidden', !state.readerUIVisible);
+}
+
+function openSource(id, name, lang) {
+  state.currentSource = { id, name, lang };
+  state.sourceMangas = [];
+  state.sourceSearchQuery = '';
+  state.view = 'source-browse';
+  browseSourcePopular();
+}
+
+async function browseSourcePopular() {
+  if (!state.currentSource) return;
+  await browseSource(state.currentSource.id);
+}
+
+function doSourceSearch() {
+  const input = document.getElementById('source-search-input');
+  if (!input || !input.value.trim()) return;
+  state.sourceSearchQuery = input.value.trim();
+  searchSource(state.currentSource.id, state.sourceSearchQuery);
+}
+
+function onSearchInput(val) {
+  state.searchQuery = val;
+  render();
+}
+
+async function fetchChaptersManga(mangaId) {
+  state.loading = true;
+  render();
+  await gql(`mutation($id:Int!){
+    fetchChapters(input:{mangaId:$id}){
+      chapters { id }
+    }
+  }`, { id: mangaId });
+  await fetchChapters(mangaId);
+  state.loading = false;
+  render();
+  showToast('Chapters refreshed', 'success');
+}
+
+async function updateLibraryFromServer() {
+  await gql(`mutation{
+    updateLibraryManga(input:{}){
+      updateStatus { isRunning }
+    }
+  }`);
+  showToast('Library update started', 'success');
+}
+
+function exportAllChaptersPDF() {
+  if (!state.chapters.length) return;
+  const ch = state.chapters[state.chapters.length - 1]; // first chapter
+  exportPDF(ch.mangaId, ch.id, ch.name);
+}
+
+function toggleSidebar() {
+  state.sidebarCollapsed = !state.sidebarCollapsed;
+  render();
+}
+function openSidebar() { state.sidebarOpen = true; render(); }
+function closeSidebar() { state.sidebarOpen = false; render(); }
+
+function esc(s) {
+  if (!s) return '';
+  const d = document.createElement('div');
+  d.textContent = String(s);
+  return d.innerHTML;
+}
+
+// Setup mobile menu visibility
+function setupMobileMenu() {
+  const mq = window.matchMedia('(max-width:768px)');
+  const updateMenu = () => {
+    const btn = document.getElementById('mobile-menu');
+    if (btn) btn.style.display = mq.matches ? 'flex' : 'none';
+  };
+  mq.addEventListener('change', updateMenu);
+  updateMenu();
+}
+
+// ─── Init ───
+render();
+fetchLibrary();
+// Show mobile menu after render
+setTimeout(setupMobileMenu, 100);
+
+// Also need a revision file for Suwayomi to detect the WebUI
+</script>
+</body>
+</html>
