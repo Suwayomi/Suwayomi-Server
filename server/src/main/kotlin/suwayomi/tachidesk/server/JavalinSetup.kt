@@ -197,6 +197,7 @@ object JavalinSetup {
     }
 
     fun RoutesConfig.defineCore() {
+        OidcLogin.register(this)
         val loginPath = ServerSubpath.maybeAddAsPrefix("/login.html")
 
         get(loginPath) { ctx ->

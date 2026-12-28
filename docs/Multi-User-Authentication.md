@@ -26,15 +26,29 @@ server.jwtTokenExpiry = "5m"                 # access token lifetime
 server.jwtRefreshExpiry = "60d"              # refresh token lifetime
 ```
 
-## Proposed OpenID Connect sign-in (WIP, #926)
+## OpenID Connect sign-in
 
-This section describes a proposed extension to `ui_login`. The current login page uses the `login` mutation with a username and password.
+To allow existing accounts to sign in through an OpenID provider, enable `ui_login` and create `oidc.conf` alongside `server.conf`. Restrict this file to the server account. The server reads it at startup. Password login stays available. To disable OIDC, remove the file and restart.
 
-- An administrator would configure one trusted HTTPS issuer, a client ID and an exact HTTPS callback URL. A confidential client would authenticate at the token endpoint using its registered method. A public client would send its client ID. The server would check the discovery issuer for an exact match and use the advertised authorization, token and JWKS endpoints over HTTPS.
-- Only visitors could start sign-in. Each attempt would use the Authorization Code flow with the `openid` scope and PKCE S256. The server would generate independent random state, nonce and verifier values, bind them to the initiating browser and expire them after five minutes. The authorization request would include `response_type=code`, `client_id`, `redirect_uri`, `scope=openid`, `state`, `nonce`, `code_challenge` and `code_challenge_method=S256`. The server would require confirmed S256 support from discovery metadata or trusted provider configuration and reject any fallback to plain. The verifier would stay on the server.
-- The callback would require the configured target and exactly one nonempty code or error. It would reject duplicate parameters and missing, expired or mismatched state. The server would check an independent Secure, HttpOnly, SameSite=Lax correlation cookie against the attempt and reject a missing or mismatched cookie. It would consume the attempt atomically before exchanging the code with the original redirect URI and verifier. Cancellation would end the attempt without issuing a session.
-- Before signing the user in, the server would verify the ID token signature using compatible keys from the trusted issuer's JWKS. It would accept only signing algorithms allowed by local policy, provider metadata and the client registration, excluding `none`. It would check the exact issuer, expiry, issuance time, the `nbf` time when present, a valid `sub` and a nonce matching the stored value. The audience must include the client ID and no untrusted parties. The authorized party must match the client ID whenever present and is required for multiple audiences.
-- Only an explicit administrator mapping from the exact issuer and subject to an existing account would authorize sign-in. Email and provider roles would have no effect on access. The callback would redirect to a fixed local WebUI route without credentials in the URL. The WebUI would redeem a short-lived, single-use grant bound to the initiating browser via a same-origin POST protected against CSRF. After confirming visitor status, the server would return its usual access and refresh tokens for that account, preserving local permissions and session revocation.
+```hocon
+issuer = "https://login.example.org/realms/readers"
+origin = "https://manga.example.org"
+clientId = "suwayomi"
+clientSecret = "replace-with-the-registered-secret"
+accounts = [
+  { subject = "reader-42", userId = 2 }
+]
+```
+
+Register the exact callback `https://manga.example.org/api/auth/oidc/callback` with the provider. Include the configured `webUISubpath` before `/api` if applicable. Use Authorization Code, the `openid` scope and PKCE S256. Confidential clients use `client_secret_basic`. For a public client registered with `none`, omit `clientSecret`. The ID token signing algorithm defaults to RS256. Set `algorithm = "ES256"` for an ES256 registration.
+
+Use the issuer's exact URL, including its path. The server checks discovery and requires S256 support. If the provider omits `code_challenge_methods_supported`, set `supportsS256 = true` only after confirming that the provider enforces S256. The server rejects a fallback to plain.
+
+Each mapping authorizes one exact issuer and subject for an existing local user ID. Check the subject for this client with the provider before adding it. Review all mappings before changing issuer or client. Local roles and permissions determine access. The server ignores email and provider roles. Removing a mapping blocks future sign-ins. To revoke existing sessions, use the same local revocation procedure as for password login.
+
+Serve the WebUI and API on the same HTTPS origin. Forward the callback path unchanged and omit callback queries from proxy logs. The server keeps the verifier, state and nonce for five minutes and binds each attempt to a Secure, HttpOnly cookie. The callback consumes the attempt once, checks the issuer's signature and ID token claims, and redirects to the WebUI root with `?oidc=complete` or `?oidc=error`. The server accepts only its own client ID as audience. A restart invalidates pending attempts.
+
+Clients can check `GET /api/auth/oidc` for `enabled` and navigate to `GET /api/auth/oidc/start`. On completion, remove the query and send a same-origin `POST /api/auth/oidc/redeem` with cookies and the header `X-Suwayomi-OIDC: redeem`. The server checks the browser's Origin and consumes a 30-second grant to return the same `accessToken` and `refreshToken` as `login`. A client needs to implement this flow to offer the sign-in button.
 
 ## Default admin account
 
