@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Downloads/CBZ**) Handle missing archive files as not-downloaded
 - (**Extension**) Fix extension update/installation failure due to a missing older extension file
 - (**Extension/Android**) Fix Paint typeface replacements losing italic style and fractional text sizes
+- (**Extension/Android**) Fix `Canvas#drawBitmap` throwing on a null, empty or out-of-bounds source rect instead of clipping like Android
 - (**Extension/Android**) Implement Bitmap#createBitmap(int[],int,int,android.graphics.Bitmap.Config)
 - (**Extension/Android**) Implement HSV color conversions without Android native functions
 - (**Extension/Android**) Preserve bold style and the default font size for `Typeface.DEFAULT_BOLD`
