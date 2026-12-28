@@ -22,9 +22,12 @@ import suwayomi.tachidesk.global.model.table.UserRolesTable
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.directives.RequirePermissions
 import suwayomi.tachidesk.graphql.server.getAttribute
+import suwayomi.tachidesk.graphql.types.AuthMode
 import suwayomi.tachidesk.manga.impl.util.lang.isNotEmpty
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
+import suwayomi.tachidesk.server.serverConfig
+import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.server.user.SessionVersion
 import suwayomi.tachidesk.server.user.UserCodeService
 import suwayomi.tachidesk.server.user.UserPermission
@@ -50,6 +53,7 @@ class UserMutation {
         dataFetchingEnvironment: DataFetchingEnvironment,
         input: LoginInput,
     ): CompletableFuture<LoginPayload> {
+        requireLocalSignIn()
         if (dataFetchingEnvironment.getAttribute(Attribute.TachideskUser) !is UserType.Visitor) {
             throw IllegalArgumentException("Cannot login while already logged-in")
         }
@@ -220,6 +224,7 @@ class UserMutation {
 
     @GraphQLDescription("Redeems a recovery code with a self-chosen new password.")
     fun redeemRecoveryCode(input: RedeemRecoveryCodeInput): CompletableFuture<RedeemRecoveryCodePayload> {
+        requireLocalSignIn()
         val redeemedUserId = UserCodeService.redeemRecoveryCode(input.code, input.newPassword)
 
         return future {
@@ -258,6 +263,7 @@ class UserMutation {
 
     @GraphQLDescription("Redeems a registration code with a username and a self-chosen password.")
     fun redeemRegistrationCode(input: RedeemRegistrationCodeInput): CompletableFuture<RedeemRegistrationCodePayload> {
+        requireLocalSignIn()
         val redeemedUserId =
             UserCodeService.redeemRegistrationCode(input.code, input.username, input.password)
 
@@ -278,6 +284,12 @@ class UserMutation {
                 accessToken = jwt.accessToken,
                 refreshToken = jwt.refreshToken,
             )
+        }
+    }
+
+    private fun requireLocalSignIn() {
+        if (serverConfig.authMode.value == AuthMode.OIDC_ONLY) {
+            throw ForbiddenException()
         }
     }
 

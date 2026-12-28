@@ -102,6 +102,7 @@ dependencies {
     implementation(kotlin("script-runtime"))
 
     testImplementation(libs.mockk)
+    testImplementation(libs.okhttp.tls)
 
     implementation(libs.cron4j)
 
@@ -109,6 +110,7 @@ dependencies {
 
     implementation(libs.bcrypt)
     implementation(libs.jwt)
+    implementation(libs.oidc)
 
     compileOnly(libs.kte)
 }

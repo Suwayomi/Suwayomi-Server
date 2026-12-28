@@ -44,6 +44,7 @@ kotlinlogging = "io.github.oshai:kotlin-logging-jvm:8.0.7"
 
 # OkHttp
 okhttp-core = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-tls = { module = "com.squareup.okhttp3:okhttp-tls", version.ref = "okhttp" }
 okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
 okhttp-dnsoverhttps = { module = "com.squareup.okhttp3:okhttp-dnsoverhttps", version.ref = "okhttp" }
 okhttp-brotli = { module = "com.squareup.okhttp3:okhttp-brotli", version.ref = "okhttp" }
@@ -166,6 +167,7 @@ jcef = { module = "org.jetbrains.intellij.deps.jcef:jcef", version.ref = "jcef" 
 # User
 bcrypt = "at.favre.lib:bcrypt:0.10.2"
 jwt = "com.auth0:java-jwt:4.6.2"
+oidc = "com.nimbusds:oauth2-oidc-sdk:11.39.1"
 
 # lint - used for renovate to update ktlint version
 ktlint = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }

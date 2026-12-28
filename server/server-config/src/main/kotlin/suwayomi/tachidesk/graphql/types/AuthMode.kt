@@ -8,7 +8,11 @@ enum class AuthMode {
     BASIC_AUTH,
     SIMPLE_LOGIN,
     UI_LOGIN,
+    OIDC_ONLY,
     ;
+
+    val usesUserAccounts: Boolean
+        get() = this == UI_LOGIN || this == OIDC_ONLY
 
     companion object {
         fun from(channel: String): AuthMode = entries.find { it.name.equals(channel, ignoreCase = true) } ?: NONE

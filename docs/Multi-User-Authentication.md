@@ -2,7 +2,7 @@
 
 Suwayomi supports a multi-user mode in which each person on the server has their own account, their own library, their own downloads, and their own per-user settings. This page explains how to enable it, how accounts work, and what the security posture is.
 
-Multi-user mode is gated by the `ui_login` authentication mode. In all other modes (`none`, `basic_auth`, `simple_login`) there is effectively a single admin account and the per-user features are inactive.
+The `ui_login` and `oidc_only` authentication modes give each user a separate account. In `none`, `basic_auth`, and `simple_login`, the server uses a single admin account.
 
 ## Enabling multi-user mode
 
@@ -25,6 +25,38 @@ server.jwtAudience = "suwayomi-server-api"   # embedded in every token; changing
 server.jwtTokenExpiry = "5m"                 # access token lifetime
 server.jwtRefreshExpiry = "60d"              # refresh token lifetime
 ```
+
+## OpenID Connect sign-in
+
+To allow existing accounts to sign in through an OpenID provider, enable `ui_login` and create `oidc.conf` alongside `server.conf`. Restrict this file to the server account. The server reads it at startup. Password login stays available. To disable OIDC, remove the file and restart.
+
+```hocon
+issuer = "https://login.example.org/realms/readers"
+origin = "https://manga.example.org"
+clientId = "suwayomi"
+clientSecret = "replace-with-the-registered-secret"
+accounts = [
+  { issuer = "https://login.example.org/realms/readers", subject = "reader-42", userId = 2 }
+]
+```
+
+Register the exact callback `https://manga.example.org/api/auth/oidc/callback` with the provider. Include the configured `webUISubpath` before `/api` if applicable. Use Authorization Code, the `openid` scope and PKCE S256. Confidential clients use `client_secret_basic`. For a public client registered with `none`, omit `clientSecret`. The ID token signing algorithm defaults to RS256. Set `algorithm = "ES256"` for an ES256 registration.
+
+Use the issuer's exact URL, including its path. The server checks discovery and requires S256 support. If the provider omits `code_challenge_methods_supported`, set `supportsS256 = true` only after confirming that the provider enforces S256. The server rejects a fallback to plain.
+
+Repeat the issuer in each mapping to prevent a provider change from reassigning accounts. Each mapping authorizes one exact issuer and subject for an existing local user ID. Check the subject for this client with the provider before adding it. Review all mappings before changing issuer or client. Local roles and permissions determine access. The server ignores email and provider roles. Removing a mapping blocks future sign-ins. To revoke existing sessions, use the same local revocation procedure as for password login.
+
+Serve the WebUI and API on the same HTTPS origin. Forward the callback path unchanged and omit callback queries from proxy logs. The server keeps the verifier, state and nonce for five minutes and binds each attempt to a Secure, HttpOnly cookie. The callback consumes the attempt once, checks the issuer's signature and ID token claims, and redirects to the WebUI root with `?oidc=complete&oidcAttempt=<selector>` or `?oidc=error`. The server accepts only its own client ID as audience. A restart invalidates pending attempts.
+
+Clients can check `GET /api/auth/oidc` for the booleans `enabled` and `required`. Offer OpenID Connect sign-in when `enabled` is true and hide password sign-in when `required` is true. Both fields stay true in `oidc_only` even if sign-in is unavailable.
+
+Navigate to `GET /api/auth/oidc/start` to sign in. On completion, read the non-secret `oidcAttempt` selector, remove the query and send a same-origin `POST /api/auth/oidc/redeem` with cookies and the headers `X-Suwayomi-OIDC: redeem` and `X-Suwayomi-OIDC-Attempt: <selector>`. The server checks the browser's Origin and consumes the matching 30-second grant to return the same `accessToken` and `refreshToken` as `login`.
+
+### Require OpenID Connect sign-in
+
+Sign in with OpenID Connect as a mapped administrator while the server is in `ui_login`. Then set `server.authMode = "oidc_only"` in `server.conf` and restart. This disables password login, the HTTP Basic fallback, and registration and recovery code redemption. Existing access and refresh tokens follow their normal expiry and revocation rules. Change `server.jwtAudience` before the restart to require everyone to sign in again.
+
+If `oidc.conf` is missing or invalid or the provider cannot complete sign-in, the browser returns to the WebUI with `?oidc=error`. To restore password login, set `server.authMode = "ui_login"` in `server.conf`, update any launch-time override for that setting, and restart.
 
 ## Default admin account
 
