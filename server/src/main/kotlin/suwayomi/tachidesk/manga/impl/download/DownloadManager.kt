@@ -13,12 +13,15 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -68,8 +71,49 @@ object DownloadManager {
     private val downloaders = ConcurrentHashMap<Long, Downloader>()
 
     private const val DOWNLOAD_QUEUE_KEY = "downloadQueueKey"
+    private const val DOWNLOAD_BATCH_HISTORY_KEY = "downloadBatchHistory"
     private val sharedPreferences =
         Injekt.get<Application>().getSharedPreferences(DownloadManager::class.jvmName, Context.MODE_PRIVATE)
+    private val batchPreferences =
+        Injekt.get<Application>().getSharedPreferences("${DownloadManager::class.jvmName}.batches", Context.MODE_PRIVATE)
+    private val batchLimiter =
+        DownloadBatchLimiter(
+            savedEntries = batchPreferences.getStringSet(DOWNLOAD_BATCH_HISTORY_KEY, emptySet()).orEmpty(),
+            save = { entries ->
+                if (!batchPreferences.edit().putStringSet(DOWNLOAD_BATCH_HISTORY_KEY, entries).commit()) {
+                    logger.error { "Failed to persist download batch history" }
+                }
+            },
+        )
+
+    @Volatile
+    private var downloadsStarted = false
+    private var cooldownWakeup: Job? = null
+
+    private fun cooldownRemainingMillis(sourceId: Long): Long =
+        if (serverConfig.downloadBatchLimitEnabled.value) {
+            batchLimiter.remainingMillis(
+                sourceId,
+                serverConfig.downloadBatchSize.value,
+                serverConfig.downloadBatchCooldownMinutes.value,
+            )
+        } else {
+            batchLimiter.clear()
+            0
+        }
+
+    private fun recordCompletedDownload(sourceId: Long) {
+        if (serverConfig.downloadBatchLimitEnabled.value) {
+            batchLimiter.completed(
+                sourceId,
+                serverConfig.downloadBatchSize.value,
+                serverConfig.downloadBatchCooldownMinutes.value,
+            )
+        } else {
+            batchLimiter.clear()
+        }
+        refreshDownloaders()
+    }
 
     private fun loadDownloadQueue(): List<Int> =
         sharedPreferences
@@ -179,7 +223,7 @@ object DownloadManager {
 
     fun getStatus(): DownloadStatus =
         DownloadStatus(
-            if (downloaders.values.any { it.isActive }) {
+            if (isRunning()) {
                 Status.Started
             } else {
                 Status.Stopped
@@ -223,7 +267,7 @@ object DownloadManager {
 
     private fun getDownloadUpdates(addInitial: Boolean = false): DownloadUpdates =
         DownloadUpdates(
-            if (downloaders.values.any { it.isActive }) {
+            if (isRunning()) {
                 Status.Started
             } else {
                 Status.Stopped
@@ -232,9 +276,23 @@ object DownloadManager {
             if (addInitial) downloadQueue.toList() else null,
         )
 
+    private fun isRunning(): Boolean =
+        downloaders.values.any { it.isActive } || (downloadsStarted && downloadQueue.any { it.state != Error })
+
     private val downloaderWatch = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     init {
+        scope.launch {
+            combine(
+                serverConfig.downloadBatchLimitEnabled,
+                serverConfig.downloadBatchSize,
+                serverConfig.downloadBatchCooldownMinutes,
+            ) { _, _, _ -> Unit }.collect {
+                if (!serverConfig.downloadBatchLimitEnabled.value) batchLimiter.clear()
+                refreshDownloaders()
+            }
+        }
+
         serverConfig.subscribeTo(serverConfig.maxSourcesInParallel, { maxSourcesInParallel ->
             val runningDownloaders = downloaders.values.filter { it.isActive }
             var downloadersToStop = runningDownloaders.size - maxSourcesInParallel
@@ -253,8 +311,30 @@ object DownloadManager {
 
         scope.launch {
             downloaderWatch.sample(1.seconds).collect {
+                cooldownWakeup?.cancel()
+                val nextWakeup =
+                    if (serverConfig.downloadBatchLimitEnabled.value) {
+                        batchLimiter.nextExpiryMillis(serverConfig.downloadBatchCooldownMinutes.value)
+                    } else {
+                        batchLimiter.clear()
+                        null
+                    }
+                if (nextWakeup != null) {
+                    cooldownWakeup =
+                        scope.launch {
+                            delay(nextWakeup)
+                            refreshDownloaders()
+                        }
+                }
+                if (!downloadsStarted) return@collect
+
                 val runningDownloaders = downloaders.values.filter { it.isActive }
                 val availableDownloads = downloadQueue.filter { it.state != Error }
+                val waitingSources =
+                    availableDownloads
+                        .map { it.sourceId }
+                        .distinct()
+                        .associateWith { cooldownRemainingMillis(it) }
 
                 logger.info {
                     "Running: ${runningDownloaders.size}, " +
@@ -267,6 +347,7 @@ object DownloadManager {
                         .asSequence()
                         .map { it.sourceId }
                         .distinct()
+                        .filter { waitingSources.getValue(it) == 0L }
                         .minus(
                             runningDownloaders.map { it.sourceId }.toSet(),
                         ).take((serverConfig.maxSourcesInParallel.value - runningDownloaders.size).coerceAtLeast(0))
@@ -295,6 +376,8 @@ object DownloadManager {
                 notifier = ::handleDownloadUpdate,
                 onComplete = ::refreshDownloaders,
                 onDownloadFinished = ::triggerSaveDownloadQueue,
+                cooldownRemainingMillis = { cooldownRemainingMillis(sourceId) },
+                onChapterCompleted = { recordCompletedDownload(sourceId) },
             )
         }
 
@@ -555,12 +638,14 @@ object DownloadManager {
     fun start() {
         logger.debug { "start" }
 
+        downloadsStarted = true
         refreshDownloaders()
     }
 
     suspend fun stop() {
         logger.debug { "stop" }
 
+        downloadsStarted = false
         coroutineScope {
             downloaders
                 .map { (_, downloader) ->
