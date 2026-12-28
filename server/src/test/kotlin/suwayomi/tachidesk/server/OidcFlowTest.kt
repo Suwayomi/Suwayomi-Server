@@ -42,9 +42,30 @@ import java.util.Base64
 import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OidcFlowTest : GraphQLTest() {
+    private fun assertOidcCookie(
+        header: String,
+        maxAge: Int,
+    ): String {
+        val parts = header.split(';').map(String::trim)
+        val attributes =
+            parts.drop(1).associate {
+                it.substringBefore('=').lowercase() to it.substringAfter('=', "")
+            }
+        assertTrue(parts.first().startsWith("__Host-oidc-"))
+        assertEquals("/", attributes["path"])
+        assertEquals(maxAge.toString(), attributes["max-age"])
+        assertTrue("secure" in attributes)
+        assertTrue("httponly" in attributes)
+        assertEquals("lax", attributes["samesite"]?.lowercase())
+        assertFalse("domain" in attributes)
+        return parts.first()
+    }
+
     private val http = OkHttpClient.Builder().followRedirects(false).build()
     private val key = RSAKeyGenerator(2048).keyID("test").generate()
     private val provider = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -170,7 +191,7 @@ class OidcFlowTest : GraphQLTest() {
                     val (auth, browser) =
                         http.newCall(start).execute().use {
                             assertEquals(302, it.code)
-                            it.header("Location")!!.toHttpUrl() to it.header("Set-Cookie")!!.substringBefore(';')
+                            it.header("Location")!!.toHttpUrl() to assertOidcCookie(it.headers("Set-Cookie").single(), 300)
                         }
                     assertEquals("S256", auth.queryParameter("code_challenge_method"))
                     assertEquals("openid", auth.queryParameter("scope"))
@@ -204,12 +225,17 @@ class OidcFlowTest : GraphQLTest() {
                     val selector =
                         http.newCall(request).execute().use {
                             val result = (origin + it.header("Location")).toHttpUrl()
-                            it
-                                .header("Set-Cookie")
-                                ?.substringBefore(';')
-                                ?.takeIf { cookie -> !cookie.endsWith("=") }
-                                ?.let(cookies::add)
-                            result.queryParameter("oidcAttempt")
+                            val selector = result.queryParameter("oidcAttempt")
+                            val headers = it.headers("Set-Cookie")
+                            val cleared = assertOidcCookie(headers.first(), 0)
+                            assertTrue(cleared == browser.substringBefore('=') + "=")
+                            if (selector != null) {
+                                assertEquals(2, headers.size)
+                                cookies.add(assertOidcCookie(headers.last(), 30))
+                            } else {
+                                assertEquals(1, headers.size)
+                            }
+                            selector
                         }
                     http.newCall(request).execute().use { assertEquals("/?oidc=error", it.header("Location")) }
                     return selector
@@ -235,6 +261,8 @@ class OidcFlowTest : GraphQLTest() {
                         http.newCall(request).execute().use {
                             assertEquals(expected, it.code)
                             if (it.code != 200) return null
+                            val cleared = assertOidcCookie(it.headers("Set-Cookie").single(), 0)
+                            assertTrue(cleared == "__Host-oidc-grant-$selector=")
                             ObjectMapper().readTree(it.body.string()).get("accessToken").asString()
                         }
                     val query = """{"query":"{ user { id } }"}""".toRequestBody("application/json".toMediaType())

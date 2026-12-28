@@ -60,7 +60,7 @@ internal class OidcLogin private constructor(
             .maximumCacheSize(1024)
             .build()
 
-    private fun Context.cookie(
+    private fun Context.setOidcCookie(
         name: String,
         value: String,
         age: Int,
@@ -74,7 +74,7 @@ internal class OidcLogin private constructor(
         val attempt = Attempt(provider.discover(), Nonce(), CodeVerifier(), State(32).value)
         val url = provider.authorize(attempt.metadata, state, attempt.nonce, attempt.verifier)
         attempts.put(state.value, attempt)
-        ctx.cookie("__Host-oidc-${state.value}", attempt.browser, 300)
+        ctx.setOidcCookie("__Host-oidc-${state.value}", attempt.browser, 300)
         ctx.redirect(url)
     }
 
@@ -90,7 +90,7 @@ internal class OidcLogin private constructor(
                 attempts.invalidate(state)
                 pending
             }
-        ctx.cookie(cookie, "", 0)
+        ctx.setOidcCookie(cookie, "", 0)
         require("error" !in query)
         val issuer = query["iss"]?.single()
         require(issuer != null || !attempt.metadata.supportsAuthorizationResponseIssuerParam())
@@ -101,7 +101,7 @@ internal class OidcLogin private constructor(
         val selector = State(32).value
         val grant = Grant(userId, State(32).value)
         grants.put(selector, grant)
-        ctx.cookie("__Host-oidc-grant-$selector", grant.browser, 30)
+        ctx.setOidcCookie("__Host-oidc-grant-$selector", grant.browser, 30)
         ctx.redirect(ServerSubpath.asRootPath() + "?oidc=complete&oidcAttempt=$selector")
     }
 
@@ -134,7 +134,7 @@ internal class OidcLogin private constructor(
                 grants.invalidate(selector)
                 grant.userId
             }
-        ctx.cookie(cookie, "", 0)
+        ctx.setOidcCookie(cookie, "", 0)
         require(transaction { UserAccountTable.selectAll().where { UserAccountTable.id eq userId }.any() })
         ctx.json(runBlocking { Jwt.generateJwt(userId) })
     }
