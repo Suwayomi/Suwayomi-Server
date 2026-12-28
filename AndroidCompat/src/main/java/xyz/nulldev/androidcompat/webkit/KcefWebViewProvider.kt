@@ -671,7 +671,7 @@ class KcefWebViewProvider(
             callback: CefCallback,
         ): Boolean {
             Log.v(TAG, "Handling request from HTML cache for ${request.url}")
-            resolvedData = html.toByteArray()
+            resolvedData = utf8Document(html)
             callback.Continue()
             return true
         }

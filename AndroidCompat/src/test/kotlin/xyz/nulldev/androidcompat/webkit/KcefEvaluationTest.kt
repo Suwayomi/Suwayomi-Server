@@ -1,6 +1,7 @@
 package xyz.nulldev.androidcompat.webkit
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class KcefEvaluationTest {
@@ -33,5 +34,13 @@ class KcefEvaluationTest {
         assertEquals(null, plainValue("null"))
         assertEquals("42", plainValue("42"))
         assertEquals("{\"id\":101}", plainValue("{\"id\":101}"))
+    }
+
+    @Test
+    fun dataPagesAreUtf8WithAByteOrderMark() {
+        assertContentEquals(
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte(), 'a'.code.toByte(), 0xC3.toByte(), 0xA9.toByte()),
+            utf8Document("aé"),
+        )
     }
 }
