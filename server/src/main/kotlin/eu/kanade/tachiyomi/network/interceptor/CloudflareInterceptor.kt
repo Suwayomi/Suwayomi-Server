@@ -20,6 +20,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -32,6 +33,7 @@ import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -215,17 +217,22 @@ class CloudflareInterceptor(
 object CFClearance {
     private val logger = KotlinLogging.logger {}
     private val network: NetworkHelper by injectLazy()
-    private val client by lazy {
+
+    private fun buildClient(timeoutSeconds: Int): OkHttpClient {
+        val timeout = timeoutSeconds.seconds
+        return OkHttpClient
+            .Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(timeout.plus(10.seconds).toJavaDuration())
+            .readTimeout(timeout.plus(5.seconds).toJavaDuration())
+            .build()
+    }
+
+    internal val client by lazy {
         @Suppress("OPT_IN_USAGE")
         serverConfig.flareSolverrTimeout
-            .map { timeoutInt ->
-                val timeout = timeoutInt.seconds
-                network.client
-                    .newBuilder()
-                    .callTimeout(timeout.plus(10.seconds).toJavaDuration())
-                    .readTimeout(timeout.plus(5.seconds).toJavaDuration())
-                    .build()
-            }.stateIn(GlobalScope, SharingStarted.Eagerly, network.client)
+            .map(::buildClient)
+            .stateIn(GlobalScope, SharingStarted.Eagerly, buildClient(serverConfig.flareSolverrTimeout.value))
     }
     private val json: Json by injectLazy()
     private val jsonMediaType = "application/json".toMediaType()

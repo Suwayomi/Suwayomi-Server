@@ -128,6 +128,36 @@ data class ProxySettings(
     val proxyPassword: String,
 )
 
+internal fun applySocksProxySettings(
+    proxyEnabled: Boolean,
+    proxyVersion: Int,
+    proxyUsername: String,
+    proxyPassword: String,
+) {
+    if (proxyEnabled) {
+        System.setProperty("socksProxyVersion", proxyVersion.toString())
+
+        Authenticator.setDefault(
+            object : Authenticator() {
+                override fun getPasswordAuthentication(): PasswordAuthentication? {
+                    if (requestingProtocol.startsWith("SOCKS", ignoreCase = true)) {
+                        return PasswordAuthentication(
+                            proxyUsername,
+                            proxyPassword.toCharArray(),
+                        )
+                    }
+
+                    return null
+                }
+            },
+        )
+    } else {
+        System.clearProperty("socksProxyVersion")
+
+        Authenticator.setDefault(null)
+    }
+}
+
 data class DatabaseSettings(
     val databaseType: DatabaseType,
     val databaseUrl: String,
@@ -443,32 +473,17 @@ fun applicationSetup() {
             logger.info {
                 "Socks Proxy changed - enabled=$proxyEnabled address=$proxyHost:$proxyPort , username=[REDACTED], password=[REDACTED]"
             }
-            if (proxyEnabled) {
-                System.setProperty("socksProxyHost", proxyHost)
-                System.setProperty("socksProxyPort", proxyPort)
-                System.setProperty("socksProxyVersion", proxyVersion.toString())
-
-                Authenticator.setDefault(
-                    object : Authenticator() {
-                        override fun getPasswordAuthentication(): PasswordAuthentication? {
-                            if (requestingProtocol.startsWith("SOCKS", ignoreCase = true)) {
-                                return PasswordAuthentication(
-                                    proxyUsername,
-                                    proxyPassword.toCharArray(),
-                                )
-                            }
-
-                            return null
-                        }
-                    },
-                )
-            } else {
-                System.clearProperty("socksProxyHost")
-                System.clearProperty("socksProxyPort")
-                System.clearProperty("socksProxyVersion")
-
-                Authenticator.setDefault(null)
-            }
+            applySocksProxySettings(
+                proxyEnabled = proxyEnabled,
+                proxyVersion = proxyVersion,
+                proxyUsername = proxyUsername,
+                proxyPassword = proxyPassword,
+            )
+            Injekt
+                .get<NetworkHelper>()
+                .client
+                .connectionPool
+                .evictAll()
         },
         ignoreInitialValue = false,
     )
