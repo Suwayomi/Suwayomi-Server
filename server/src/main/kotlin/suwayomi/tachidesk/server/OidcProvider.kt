@@ -47,7 +47,11 @@ internal class OidcProvider(
     private val secret = if (config.hasPath("clientSecret")) Secret(config.getString("clientSecret")) else null
     private val algorithm = if (config.hasPath("algorithm")) JWSAlgorithm.parse(config.getString("algorithm")) else JWSAlgorithm.RS256
     private val redirect = URI(origin + callbackPath)
-    private val accounts = config.getConfigList("accounts").associate { it.getString("subject") to it.getInt("userId") }
+    private val accounts = config.getConfigList("accounts").associate {
+        val id = it.getValue("userId").unwrapped()
+        require(id is Int && id > 0)
+        it.getString("subject") to id
+    }
 
     init {
         val publicUrl = https(URI(origin))
@@ -55,7 +59,7 @@ internal class OidcProvider(
         require(https(URI(issuer.value)).rawQuery == null)
         require(algorithm in setOf(JWSAlgorithm.RS256, JWSAlgorithm.ES256))
         require(accounts.isNotEmpty() && accounts.size == config.getConfigList("accounts").size)
-        require(accounts.all { (subject, id) -> subject.isNotBlank() && id > 0 })
+        require(accounts.keys.none { it.isBlank() })
     }
 
     private fun https(uri: URI): URI {
@@ -144,8 +148,7 @@ internal class OidcProvider(
         return accounts.getValue(claims.subject.value)
     }
 
-    companion object {
-        private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder()
             // Avoid reusing a stale connection without retrying an ambiguous code exchange.
             .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .followRedirects(false)
@@ -153,5 +156,4 @@ internal class OidcProvider(
             .retryOnConnectionFailure(false)
             .callTimeout(10, TimeUnit.SECONDS)
             .build()
-    }
 }

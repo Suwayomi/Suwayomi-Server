@@ -15,7 +15,11 @@ import io.javalin.config.RoutesConfig
 import io.javalin.http.Context
 import io.github.reactivecircus.cache4k.Cache
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.impl.util.Jwt
+import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.graphql.types.AuthMode
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.getAttribute
@@ -37,7 +41,9 @@ internal class OidcLogin private constructor(
     )
 
     private val attempts = Cache.Builder<String, Attempt>().expireAfterWrite(5.minutes).maximumCacheSize(1024).build()
-    private val grants = Cache.Builder<String, Int>().expireAfterWrite(30.seconds).maximumCacheSize(1024).build()
+    private class Grant(val userId: Int, val browser: String)
+
+    private val grants = Cache.Builder<String, Grant>().expireAfterWrite(30.seconds).maximumCacheSize(1024).build()
 
     private fun Context.cookie(name: String, value: String, age: Int) {
         res().addHeader("Set-Cookie", "$name=$value; Path=/; Max-Age=$age; Secure; HttpOnly; SameSite=Lax")
@@ -69,22 +75,26 @@ internal class OidcLogin private constructor(
         val code = query.getValue("code").single()
         require(code.isNotBlank())
         val userId = provider.exchange(attempt.metadata, code, attempt.nonce, attempt.verifier)
-        val grant = State(32).value
-        grants.put(grant, userId)
-        ctx.cookie(GRANT, grant, 30)
-        ctx.redirect(ServerSubpath.asRootPath() + "?oidc=complete")
+        val selector = State(32).value
+        val grant = Grant(userId, State(32).value)
+        grants.put(selector, grant)
+        ctx.cookie("__Host-oidc-grant-$selector", grant.browser, 30)
+        ctx.redirect(ServerSubpath.asRootPath() + "?oidc=complete&oidcAttempt=$selector")
     }
 
     private fun redeem(ctx: Context) {
         require(ctx.req().getHeaders("Origin").toList().single() == provider.origin)
         require(ctx.req().getHeaders("X-Suwayomi-OIDC").toList().single() == "redeem")
-        val key = requireNotNull(ctx.cookie(GRANT))
+        val selector = ctx.req().getHeaders("X-Suwayomi-OIDC-Attempt").toList().single()
+        val cookie = "__Host-oidc-grant-$selector"
         val userId = synchronized(grants) {
-            val id = requireNotNull(grants.get(key))
-            grants.invalidate(key)
-            id
+            val grant = requireNotNull(grants.get(selector))
+            require(ctx.cookie(cookie) == grant.browser)
+            grants.invalidate(selector)
+            grant.userId
         }
-        ctx.cookie(GRANT, "", 0)
+        ctx.cookie(cookie, "", 0)
+        require(transaction { UserAccountTable.selectAll().where { UserAccountTable.id eq userId }.any() })
         ctx.json(runBlocking { Jwt.generateJwt(userId) })
     }
 
@@ -109,8 +119,6 @@ internal class OidcLogin private constructor(
     }
 
     companion object {
-        private const val GRANT = "__Host-oidc-grant"
-
         fun register(routes: RoutesConfig) {
             val path = ServerSubpath.maybeAddAsPrefix("/api/auth/oidc")
             val file = File(ApplicationDirs().dataRoot, "oidc.conf")

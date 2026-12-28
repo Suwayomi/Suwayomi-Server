@@ -102,6 +102,7 @@ dependencies {
     implementation(kotlin("script-runtime"))
 
     testImplementation(libs.mockk)
+    testImplementation(libs.okhttp.tls)
 
     implementation(libs.cron4j)
 
