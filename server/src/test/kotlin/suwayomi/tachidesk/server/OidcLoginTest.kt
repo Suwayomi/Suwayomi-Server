@@ -34,11 +34,20 @@ class OidcLoginTest : ApplicationTest() {
                 issuer = "https://issuer.example"
                 clientId = "reader"
                 origin = "https://reader.example"
-                accounts = [{ subject = "alice", userId = 2 }]
+                accounts = [{ issuer = "https://issuer.example", subject = "alice", userId = 2 }]
                 """.trimIndent(),
             )
             assertEquals("""{"enabled":true}""", capability())
             rejectsUnsolicitedRequests()
+            val settings = file.readText()
+            for (invalid in listOf(
+                settings.replace("userId = 2", "userId = 1.9"),
+                settings.replace("subject = \"alice\"", "subject = 123"),
+                settings.replaceFirst("issuer = \"https://issuer.example\"", "issuer = \"https://other.example\""),
+            )) {
+                file.writeText(invalid)
+                assertEquals("""{"enabled":false}""", capability())
+            }
             serverConfig.authMode.value = AuthMode.NONE
             assertEquals("""{"enabled":false}""", capability())
         } finally {

@@ -52,6 +52,7 @@ class OidcFlowTest : GraphQLTest() {
     private val origin = "https://reader.example"
     private val callback = "$origin/api/auth/oidc/callback"
     private val codes = mutableMapOf<String, Pair<String, String>>()
+    private val exchanges = java.util.concurrent.atomic.AtomicInteger()
 
     private fun serveProvider(trustStore: File) {
         val cert = HeldCertificate.Builder().rsa2048().addSubjectAlternativeName("127.0.0.1").build()
@@ -75,6 +76,13 @@ class OidcFlowTest : GraphQLTest() {
                         it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8)
                     }
                     val code = fields.getValue("code")
+                    if (code == "unavailable") {
+                        exchanges.incrementAndGet()
+                        exchange.responseHeaders.add("Retry-After", "0")
+                        exchange.sendResponseHeaders(503, -1)
+                        exchange.close()
+                        return@createContext
+                    }
                     val (challenge, nonce) = codes.getValue(code)
                     val digest = MessageDigest.getInstance("SHA-256").digest(fields.getValue("code_verifier").toByteArray())
                     check(Base64.getUrlEncoder().withoutPadding().encodeToString(digest) == challenge)
@@ -121,7 +129,7 @@ class OidcFlowTest : GraphQLTest() {
                 issuer = "$issuer"
                 origin = "$origin"
                 clientId = "reader"
-                accounts = [{subject = "admin", userId = 1}, {subject = "reader", userId = $reader}]
+                accounts = [{issuer = "$issuer", subject = "admin", userId = 1}, {issuer = "$issuer", subject = "reader", userId = $reader}]
             """.trimIndent())
             val app = Javalin.create {
                 it.jsonMapper(JavalinJackson3())
@@ -184,6 +192,8 @@ class OidcFlowTest : GraphQLTest() {
                 for (failure in listOf("nonce", "issuer", "audience", "azp", "expired", "signature", "unknown")) {
                     assertNull(complete(failure))
                 }
+                assertNull(complete("unavailable"))
+                assertEquals(1, exchanges.get())
             } finally {
                 app.stop()
             }

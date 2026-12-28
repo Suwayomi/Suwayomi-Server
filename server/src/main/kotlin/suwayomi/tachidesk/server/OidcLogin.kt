@@ -14,6 +14,7 @@ import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import io.javalin.config.RoutesConfig
 import io.javalin.http.Context
 import io.github.reactivecircus.cache4k.Cache
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -50,6 +51,7 @@ internal class OidcLogin private constructor(
     }
 
     private fun start(ctx: Context) {
+        require(ctx.cookieMap().keys.count { it.startsWith("__Host-oidc-") } < 8)
         val state = State(32)
         val attempt = Attempt(provider.discover(), Nonce(), CodeVerifier(), State(32).value)
         val url = provider.authorize(attempt.metadata, state, attempt.nonce, attempt.verifier)
@@ -119,10 +121,21 @@ internal class OidcLogin private constructor(
     }
 
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         fun register(routes: RoutesConfig) {
             val path = ServerSubpath.maybeAddAsPrefix("/api/auth/oidc")
             val file = File(ApplicationDirs().dataRoot, "oidc.conf")
-            val login = if (file.isFile) OidcLogin(OidcProvider(file, "$path/callback"), path) else null
+            val login = if (file.isFile) {
+                try {
+                    OidcLogin(OidcProvider(file, "$path/callback"), path)
+                } catch (_: Exception) {
+                    logger.warn { "Invalid oidc.conf. OpenID Connect sign-in is disabled." }
+                    null
+                }
+            } else {
+                null
+            }
             routes.get(path) { ctx ->
                 ctx.header("Cache-Control", "no-store")
                 ctx.json(mapOf("enabled" to (login != null && serverConfig.authMode.value == AuthMode.UI_LOGIN)))

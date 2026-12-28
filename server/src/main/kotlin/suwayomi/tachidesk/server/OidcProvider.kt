@@ -27,14 +27,19 @@ import com.nimbusds.openid.connect.sdk.OIDCTokenResponse
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator
 import com.typesafe.config.ConfigFactory
+import io.github.reactivecircus.cache4k.Cache
 import okhttp3.ConnectionPool
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import java.io.File
 import java.net.URI
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Semaphore
+import kotlin.time.Duration.Companion.minutes
 
 internal class OidcProvider(
     file: File,
@@ -50,7 +55,10 @@ internal class OidcProvider(
     private val accounts = config.getConfigList("accounts").associate {
         val id = it.getValue("userId").unwrapped()
         require(id is Int && id > 0)
-        it.getString("subject") to id
+        val subject = it.getValue("subject").unwrapped()
+        require(subject is String && subject.isNotBlank() && subject.length <= 255)
+        require(it.getValue("issuer").unwrapped() == issuer.value)
+        subject to id
     }
 
     init {
@@ -59,7 +67,6 @@ internal class OidcProvider(
         require(https(URI(issuer.value)).rawQuery == null)
         require(algorithm in setOf(JWSAlgorithm.RS256, JWSAlgorithm.ES256))
         require(accounts.isNotEmpty() && accounts.size == config.getConfigList("accounts").size)
-        require(accounts.keys.none { it.isBlank() })
     }
 
     private fun https(uri: URI): URI {
@@ -67,23 +74,33 @@ internal class OidcProvider(
         return uri
     }
 
-    private fun fetch(request: Request): HTTPResponse =
-        http.newCall(request).execute().use { response ->
-            require(response.code == 200)
-            val body = response.body
-            require(body.contentType()?.let { it.type == "application" && it.subtype in setOf("json", "jwk-set+json") } == true)
-            val source = body.source()
-            require(!source.request(1024L * 1024 + 1))
-            HTTPResponse(200).apply {
-                setContentType("application/json")
-                this.body = source.readUtf8()
+    private val slots = Semaphore(4)
+    private val discovery = Cache.Builder<String, OIDCProviderMetadata>().expireAfterWrite(5.minutes).build()
+
+    private fun fetch(request: Request): HTTPResponse {
+        require(slots.tryAcquire())
+        try {
+            return http.newCall(request).execute().use { response ->
+                require(response.code == 200)
+                val body = response.body
+                require(body.contentType()?.let { it.type == "application" && it.subtype in setOf("json", "jwk-set+json") } == true)
+                val source = body.source()
+                require(!source.request(1024L * 1024 + 1))
+                HTTPResponse(200).apply {
+                    setContentType("application/json")
+                    this.body = source.readUtf8()
+                }
             }
+        } finally {
+            slots.release()
         }
+    }
 
     private fun get(uri: URI): String =
         fetch(Request.Builder().url(https(uri).toURL()).build()).body
 
     fun discover(): OIDCProviderMetadata {
+        discovery.get(issuer.value)?.let { return it }
         val metadata = OIDCProviderMetadata.parse(get(OIDCProviderMetadata.resolveURL(issuer).toURI()))
         require(metadata.issuer.value == issuer.value)
         require(ResponseType.CODE in metadata.responseTypes)
@@ -98,6 +115,7 @@ internal class OidcProvider(
         https(metadata.authorizationEndpointURI)
         https(metadata.tokenEndpointURI)
         https(metadata.jwkSetURI)
+        discovery.put(issuer.value, metadata)
         return metadata
     }
 
@@ -131,7 +149,14 @@ internal class OidcProvider(
         } else {
             request.header("Authorization", ClientSecretBasic(clientId, secret).toHTTPAuthorizationHeader())
         }
-        val response = OIDCTokenResponse.parse(fetch(request.post(form.build()).build()))
+        val body = form.build()
+        val exchange = object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+        val response = OIDCTokenResponse.parse(fetch(request.post(exchange).build()))
         val token = response.oidcTokens.idToken
         require(token is SignedJWT && token.header.algorithm == algorithm)
         val keys = JWKSet.parse(get(metadata.jwkSetURI))
@@ -149,11 +174,11 @@ internal class OidcProvider(
     }
 
     private val http = OkHttpClient.Builder()
-            // Avoid reusing a stale connection without retrying an ambiguous code exchange.
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
+        // Avoid reusing a stale connection without retrying an ambiguous code exchange.
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
 }

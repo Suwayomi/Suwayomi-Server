@@ -36,7 +36,7 @@ origin = "https://manga.example.org"
 clientId = "suwayomi"
 clientSecret = "replace-with-the-registered-secret"
 accounts = [
-  { subject = "reader-42", userId = 2 }
+  { issuer = "https://login.example.org/realms/readers", subject = "reader-42", userId = 2 }
 ]
 ```
 
@@ -44,7 +44,7 @@ Register the exact callback `https://manga.example.org/api/auth/oidc/callback` w
 
 Use the issuer's exact URL, including its path. The server checks discovery and requires S256 support. If the provider omits `code_challenge_methods_supported`, set `supportsS256 = true` only after confirming that the provider enforces S256. The server rejects a fallback to plain.
 
-Each mapping authorizes one exact issuer and subject for an existing local user ID. Check the subject for this client with the provider before adding it. Review all mappings before changing issuer or client. Local roles and permissions determine access. The server ignores email and provider roles. Removing a mapping blocks future sign-ins. To revoke existing sessions, use the same local revocation procedure as for password login.
+Repeat the issuer in each mapping to prevent a provider change from reassigning accounts. Each mapping authorizes one exact issuer and subject for an existing local user ID. Check the subject for this client with the provider before adding it. Review all mappings before changing issuer or client. Local roles and permissions determine access. The server ignores email and provider roles. Removing a mapping blocks future sign-ins. To revoke existing sessions, use the same local revocation procedure as for password login.
 
 Serve the WebUI and API on the same HTTPS origin. Forward the callback path unchanged and omit callback queries from proxy logs. The server keeps the verifier, state and nonce for five minutes and binds each attempt to a Secure, HttpOnly cookie. The callback consumes the attempt once, checks the issuer's signature and ID token claims, and redirects to the WebUI root with `?oidc=complete&oidcAttempt=<selector>` or `?oidc=error`. The server accepts only its own client ID as audience. A restart invalidates pending attempts.
 
