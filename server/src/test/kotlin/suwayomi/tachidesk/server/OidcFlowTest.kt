@@ -40,6 +40,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -73,6 +74,7 @@ class OidcFlowTest : GraphQLTest() {
     private val origin = "https://reader.example:8443"
     private val callback = "$origin/api/auth/oidc/callback"
     private val codes = mutableMapOf<String, Pair<String, String>>()
+    private val discoveryAvailable = AtomicBoolean(false)
     private val exchanges =
         java.util.concurrent.atomic
             .AtomicInteger()
@@ -94,6 +96,11 @@ class OidcFlowTest : GraphQLTest() {
             val json =
                 when (exchange.requestURI.path) {
                     "/.well-known/openid-configuration" -> {
+                        if (!discoveryAvailable.get()) {
+                            exchange.sendResponseHeaders(503, -1)
+                            exchange.close()
+                            return@createContext
+                        }
                         """
                         {"issuer":"$issuer","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token",
                         "jwks_uri":"$issuer/keys","subject_types_supported":["public"],"response_types_supported":["code"],
@@ -163,7 +170,7 @@ class OidcFlowTest : GraphQLTest() {
         check(!file.exists())
         val reader = createTestUser("oidc-reader")
         try {
-            serverConfig.authMode.value = AuthMode.UI_LOGIN
+            serverConfig.authMode.value = AuthMode.OIDC_ONLY
             serveProvider(trustStore)
             System.setProperty("javax.net.ssl.trustStore", trustStore.path)
             System.setProperty("javax.net.ssl.trustStorePassword", "changeit")
@@ -185,9 +192,32 @@ class OidcFlowTest : GraphQLTest() {
             try {
                 val root = "http://127.0.0.1:${app.port()}/api"
                 val cookies = mutableListOf<String>()
+                val start = Request.Builder().url("$root/auth/oidc/start").build()
+                http.newCall(start).execute().use {
+                    assertEquals(302, it.code)
+                    assertEquals("/?oidc=error", it.header("Location"))
+                    assertEquals("no-store", it.header("Cache-Control"))
+                }
+                serverConfig.authMode.value = AuthMode.UI_LOGIN
+                http.newCall(start).execute().use { assertEquals(401, it.code) }
+                serverConfig.authMode.value = AuthMode.OIDC_ONLY
+                discoveryAvailable.set(true)
+
+                fun graphUserId(accessToken: String): Int {
+                    val query = """{"query":"{ user { id } }"}""".toRequestBody("application/json".toMediaType())
+                    val graph =
+                        Request
+                            .Builder()
+                            .url("$root/graphql")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(query)
+                            .build()
+                    return http.newCall(graph).execute().use {
+                        ObjectMapper().readTree(it.body.string()).at("/data/user/id").asInt()
+                    }
+                }
 
                 fun complete(code: String): String? {
-                    val start = Request.Builder().url("$root/auth/oidc/start").build()
                     val (auth, browser) =
                         http.newCall(start).execute().use {
                             assertEquals(302, it.code)
@@ -257,25 +287,30 @@ class OidcFlowTest : GraphQLTest() {
                             .header("X-Suwayomi-OIDC-Attempt", selector)
                             .post(ByteArray(0).toRequestBody())
                             .build()
-                    val token =
+                    val tokens =
                         http.newCall(request).execute().use {
                             assertEquals(expected, it.code)
                             if (it.code != 200) return null
                             val cleared = assertOidcCookie(it.headers("Set-Cookie").single(), 0)
                             assertTrue(cleared == "__Host-oidc-grant-$selector=")
-                            ObjectMapper().readTree(it.body.string()).get("accessToken").asString()
+                            ObjectMapper().readTree(it.body.string())
                         }
-                    val query = """{"query":"{ user { id } }"}""".toRequestBody("application/json".toMediaType())
-                    val graph =
+                    val userId = graphUserId(tokens.get("accessToken").asString())
+                    val refreshToken = tokens.get("refreshToken").asString()
+                    val refresh =
                         Request
                             .Builder()
                             .url("$root/graphql")
-                            .header("Authorization", "Bearer $token")
-                            .post(query)
-                            .build()
-                    return http.newCall(graph).execute().use {
-                        ObjectMapper().readTree(it.body.string()).at("/data/user/id").asInt()
-                    }
+                            .post(
+                                """{"query":"mutation { refreshToken(input: {refreshToken: \"$refreshToken\"}) { accessToken } }"}"""
+                                    .toRequestBody("application/json".toMediaType()),
+                            ).build()
+                    val token =
+                        http.newCall(refresh).execute().use {
+                            ObjectMapper().readTree(it.body.string()).at("/data/refreshToken/accessToken").asString()
+                        }
+                    assertEquals(userId, graphUserId(token))
+                    return userId
                 }
 
                 val first = complete("admin")!!
@@ -294,6 +329,8 @@ class OidcFlowTest : GraphQLTest() {
                 }
                 assertNull(complete("unavailable"))
                 assertEquals(1, exchanges.get())
+                serverConfig.authMode.value = AuthMode.UI_LOGIN
+                assertEquals(reader, redeem(complete("optional")!!, 200))
             } finally {
                 app.stop()
             }

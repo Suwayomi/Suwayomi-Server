@@ -201,6 +201,10 @@ object JavalinSetup {
         val loginPath = ServerSubpath.maybeAddAsPrefix("/login.html")
 
         get(loginPath) { ctx ->
+            if (serverConfig.authMode.value == AuthMode.OIDC_ONLY) {
+                ctx.status(403)
+                return@get
+            }
             val randomToken = UUID.randomUUID().toString()
             ctx.sessionAttribute("form-csrf-token", randomToken)
             val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
@@ -218,6 +222,10 @@ object JavalinSetup {
         }
 
         post(loginPath) { ctx ->
+            if (serverConfig.authMode.value == AuthMode.OIDC_ONLY) {
+                ctx.status(403)
+                return@post
+            }
             val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
             val sessionToken = ctx.sessionAttribute<String>("form-csrf-token")
             val username = ctx.formParam("user")
@@ -314,7 +322,7 @@ object JavalinSetup {
             }
 
             ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromContext(ctx) })
-            ctx.setAttribute(Attribute.TachideskBasic, credentialsValid())
+            ctx.setAttribute(Attribute.TachideskBasic, authMode != AuthMode.OIDC_ONLY && credentialsValid())
         }
 
         wsBeforeUpgrade { ctx ->

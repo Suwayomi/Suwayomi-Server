@@ -146,7 +146,8 @@ internal class OidcLogin private constructor(
     ) {
         ctx.header("Cache-Control", "no-store")
         ctx.header("Referrer-Policy", "no-referrer")
-        if (serverConfig.authMode.value != AuthMode.UI_LOGIN || ctx.req().requestURI != "$path/$endpoint") {
+        val mode = serverConfig.authMode.value
+        if (!mode.usesUserAccounts || ctx.req().requestURI != "$path/$endpoint") {
             ctx.status(404)
             return
         }
@@ -155,8 +156,8 @@ internal class OidcLogin private constructor(
             handler(ctx)
         } catch (_: Exception) {
             // Provider errors can contain credentials. Never forward them to the browser or logs.
-            if (endpoint == "callback") {
-                ctx.redirect(ServerSubpath.asRootPath() + "?oidc=error")
+            if (endpoint == "callback" || (endpoint == "start" && mode == AuthMode.OIDC_ONLY)) {
+                redirectToError(ctx)
             } else {
                 ctx.status(401)
             }
@@ -165,6 +166,10 @@ internal class OidcLogin private constructor(
 
     companion object {
         private val logger = KotlinLogging.logger {}
+
+        private fun redirectToError(ctx: Context) {
+            ctx.redirect(ServerSubpath.asRootPath() + "?oidc=error")
+        }
 
         fun register(routes: RoutesConfig) {
             val path = ServerSubpath.maybeAddAsPrefix("/api/auth/oidc")
@@ -182,12 +187,26 @@ internal class OidcLogin private constructor(
                 }
             routes.get(path) { ctx ->
                 ctx.header("Cache-Control", "no-store")
-                ctx.json(mapOf("enabled" to (login != null && serverConfig.authMode.value == AuthMode.UI_LOGIN)))
+                val mode = serverConfig.authMode.value
+                val required = mode == AuthMode.OIDC_ONLY
+                ctx.json(mapOf("enabled" to (required || (login != null && mode.usesUserAccounts)), "required" to required))
             }
             if (login != null) {
                 routes.get("$path/start") { login.handle(it, "start", login::start) }
                 routes.get("$path/callback") { login.handle(it, "callback", login::callback) }
                 routes.post("$path/redeem") { login.handle(it, "redeem", login::redeem) }
+            } else {
+                for (endpoint in listOf("start", "callback")) {
+                    routes.get("$path/$endpoint") { ctx ->
+                        ctx.header("Cache-Control", "no-store")
+                        if (serverConfig.authMode.value == AuthMode.OIDC_ONLY && ctx.req().requestURI == "$path/$endpoint") {
+                            ctx.header("Referrer-Policy", "no-referrer")
+                            redirectToError(ctx)
+                        } else {
+                            ctx.status(404)
+                        }
+                    }
+                }
             }
         }
     }

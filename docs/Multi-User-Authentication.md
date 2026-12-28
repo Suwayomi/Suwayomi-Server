@@ -2,7 +2,7 @@
 
 Suwayomi supports a multi-user mode in which each person on the server has their own account, their own library, their own downloads, and their own per-user settings. This page explains how to enable it, how accounts work, and what the security posture is.
 
-Multi-user mode is gated by the `ui_login` authentication mode. In all other modes (`none`, `basic_auth`, `simple_login`) there is effectively a single admin account and the per-user features are inactive.
+The `ui_login` and `oidc_only` authentication modes give each user a separate account. In `none`, `basic_auth`, and `simple_login`, the server uses a single admin account.
 
 ## Enabling multi-user mode
 
@@ -48,7 +48,15 @@ Repeat the issuer in each mapping to prevent a provider change from reassigning 
 
 Serve the WebUI and API on the same HTTPS origin. Forward the callback path unchanged and omit callback queries from proxy logs. The server keeps the verifier, state and nonce for five minutes and binds each attempt to a Secure, HttpOnly cookie. The callback consumes the attempt once, checks the issuer's signature and ID token claims, and redirects to the WebUI root with `?oidc=complete&oidcAttempt=<selector>` or `?oidc=error`. The server accepts only its own client ID as audience. A restart invalidates pending attempts.
 
-Clients can check `GET /api/auth/oidc` for `enabled` and navigate to `GET /api/auth/oidc/start`. On completion, read the non-secret `oidcAttempt` selector, remove the query and send a same-origin `POST /api/auth/oidc/redeem` with cookies and the headers `X-Suwayomi-OIDC: redeem` and `X-Suwayomi-OIDC-Attempt: <selector>`. The server checks the browser's Origin and consumes the matching 30-second grant to return the same `accessToken` and `refreshToken` as `login`. A client needs to implement this flow to offer the sign-in button.
+Clients can check `GET /api/auth/oidc` for the booleans `enabled` and `required`. Offer OpenID Connect sign-in when `enabled` is true and hide password sign-in when `required` is true. Both fields stay true in `oidc_only` even if sign-in is unavailable.
+
+Navigate to `GET /api/auth/oidc/start` to sign in. On completion, read the non-secret `oidcAttempt` selector, remove the query and send a same-origin `POST /api/auth/oidc/redeem` with cookies and the headers `X-Suwayomi-OIDC: redeem` and `X-Suwayomi-OIDC-Attempt: <selector>`. The server checks the browser's Origin and consumes the matching 30-second grant to return the same `accessToken` and `refreshToken` as `login`.
+
+### Require OpenID Connect sign-in
+
+Sign in with OpenID Connect as a mapped administrator while the server is in `ui_login`. Then set `server.authMode = "oidc_only"` in `server.conf` and restart. This disables password login, the HTTP Basic fallback, and registration and recovery code redemption. Existing access and refresh tokens follow their normal expiry and revocation rules. Change `server.jwtAudience` before the restart to require everyone to sign in again.
+
+If `oidc.conf` is missing or invalid or the provider cannot complete sign-in, the browser returns to the WebUI with `?oidc=error`. To restore password login, set `server.authMode = "ui_login"` in `server.conf`, update any launch-time override for that setting, and restart.
 
 ## Default admin account
 
