@@ -14,6 +14,7 @@ import uy.kohesive.injekt.injectLazy
 import java.awt.image.BufferedImage
 import java.io.File
 import java.io.InputStream
+import java.net.ProxySelector
 import java.nio.file.Files
 import javax.imageio.ImageIO
 
@@ -68,6 +69,7 @@ object ConversionUtil {
             val client =
                 networkService.client
                     .newBuilder()
+                    .proxySelector(ProxySelector.getDefault())
                     .apply {
                         if (conversion.callTimeout != null) {
                             callTimeout(conversion.callTimeout!!)

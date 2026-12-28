@@ -16,6 +16,7 @@ import okhttp3.Response
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
+import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -39,6 +40,7 @@ internal fun buildSyncClient(base: OkHttpClient): OkHttpClient =
     base
         .newBuilder()
         .apply { interceptors().removeAll { it is UserAgentInterceptor || it is CloudflareInterceptor } }
+        .proxySelector(ProxySelector.getDefault())
         .cache(null)
         .cookieJar(CookieJar.NO_COOKIES)
         .callTimeout(Duration.ZERO)

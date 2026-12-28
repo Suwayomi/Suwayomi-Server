@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.global.impl.sync.SyncHttpClient
 import suwayomi.tachidesk.server.applySocksProxySettings
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.test.ApplicationTest
@@ -188,6 +189,7 @@ class SocksProxyTest : ApplicationTest() {
             val network = Injekt.get<NetworkHelper>()
             assertSame(SocksProxySelector, network.client.proxySelector)
             assertNotSame(SocksProxySelector, CFClearance.client.value.proxySelector)
+            assertNotSame(SocksProxySelector, SyncHttpClient.shared.proxySelector)
         } finally {
             applySocksProxySettings(
                 proxyEnabled = false,
