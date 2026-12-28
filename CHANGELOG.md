@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Extension/Android**) Implement android.net.Network*
 - (**Extension/Android**) Implement the offscreen display classes (`ImageReader`, `DisplayManager`, `VirtualDisplay`, `Presentation`), `HandlerThread`, `MotionEvent` and the parent/child bookkeeping of `ViewGroup`
 - (**WebView**) Forward touch events dispatched to a WebView to the browser
+- (**Syncyomi**) Send the app name and version to SyncYomi
 - (**System**) Embed AppImage update information for delta updates
 - (**System**) Support ppc64 and s390x architectures
 - (**Tracker**) Add MangaBaka tracker
