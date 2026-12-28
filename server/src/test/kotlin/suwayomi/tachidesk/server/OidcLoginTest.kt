@@ -80,12 +80,14 @@ class OidcLoginTest : ApplicationTest() {
                 assertEquals("no-store", it.header("Cache-Control"))
                 assertEquals(null, it.header("Set-Cookie"))
             }
-            val redeem = Request.Builder()
-                .url("$base/redeem")
-                .post(ByteArray(0).toRequestBody())
-                .header("Origin", "https://reader.example")
-                .header("X-Suwayomi-OIDC", "redeem")
-                .build()
+            val redeem =
+                Request
+                    .Builder()
+                    .url("$base/redeem")
+                    .post(ByteArray(0).toRequestBody())
+                    .header("Origin", "https://reader.example")
+                    .header("X-Suwayomi-OIDC", "redeem")
+                    .build()
             client.newCall(redeem).execute().use { assertEquals(401, it.code) }
         } finally {
             app.stop()

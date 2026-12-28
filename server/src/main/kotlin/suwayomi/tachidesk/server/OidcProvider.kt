@@ -42,8 +42,8 @@ import suwayomi.tachidesk.global.model.table.UserAccountTable
 import java.io.File
 import java.net.URI
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
 
 internal class OidcProvider(
@@ -51,20 +51,26 @@ internal class OidcProvider(
     callbackPath: String,
 ) {
     private val config = ConfigFactory.parseFile(file)
-    val origin = config.getString("origin").toHttpUrl().toString().removeSuffix("/")
+    val origin =
+        config
+            .getString("origin")
+            .toHttpUrl()
+            .toString()
+            .removeSuffix("/")
     private val issuer = Issuer(config.getString("issuer"))
     private val clientId = ClientID(config.getString("clientId"))
     private val secret = if (config.hasPath("clientSecret")) Secret(config.getString("clientSecret")) else null
     private val algorithm = if (config.hasPath("algorithm")) JWSAlgorithm.parse(config.getString("algorithm")) else JWSAlgorithm.RS256
     private val redirect = URI(origin + callbackPath)
-    private val accounts = config.getConfigList("accounts").associate {
-        val id = it.getValue("userId").unwrapped()
-        require(id is Int && id > 0)
-        val subject = it.getValue("subject").unwrapped()
-        require(subject is String && subject.isNotBlank() && subject.length <= 255)
-        require(it.getValue("issuer").unwrapped() == issuer.value)
-        subject to id
-    }
+    private val accounts =
+        config.getConfigList("accounts").associate {
+            val id = it.getValue("userId").unwrapped()
+            require(id is Int && id > 0)
+            val subject = it.getValue("subject").unwrapped()
+            require(subject is String && subject.isNotBlank() && subject.length <= 255)
+            require(it.getValue("issuer").unwrapped() == issuer.value)
+            subject to id
+        }
 
     init {
         val publicUrl = https(URI(config.getString("origin")))
@@ -103,8 +109,7 @@ internal class OidcProvider(
         }
     }
 
-    private fun get(uri: URI): String =
-        fetch(Request.Builder().url(https(uri).toURL()).build()).body
+    private fun get(uri: URI): String = fetch(Request.Builder().url(https(uri).toURL()).build()).body
 
     fun discover(): OIDCProviderMetadata {
         discovery.get(issuer.value)?.let { return it }
@@ -114,8 +119,11 @@ internal class OidcProvider(
         require(algorithm in metadata.idTokenJWSAlgs)
         val methods = metadata.codeChallengeMethods
         require(
-            if (methods == null) config.hasPath("supportsS256") && config.getBoolean("supportsS256")
-            else CodeChallengeMethod.S256 in methods,
+            if (methods == null) {
+                config.hasPath("supportsS256") && config.getBoolean("supportsS256")
+            } else {
+                CodeChallengeMethod.S256 in methods
+            },
         )
         val authMethod = if (secret == null) ClientAuthenticationMethod.NONE else ClientAuthenticationMethod.CLIENT_SECRET_BASIC
         require(authMethod in (metadata.tokenEndpointAuthMethods ?: listOf(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)))
@@ -132,12 +140,15 @@ internal class OidcProvider(
         nonce: Nonce,
         verifier: CodeVerifier,
     ): String =
-        AuthenticationRequest.Builder(ResponseType.CODE, Scope("openid"), clientId, redirect)
+        AuthenticationRequest
+            .Builder(ResponseType.CODE, Scope("openid"), clientId, redirect)
             .endpointURI(metadata.authorizationEndpointURI)
             .state(state)
             .nonce(nonce)
             .codeChallenge(verifier, CodeChallengeMethod.S256)
-            .build().toURI().toASCIIString()
+            .build()
+            .toURI()
+            .toASCIIString()
 
     fun exchange(
         metadata: OIDCProviderMetadata,
@@ -145,11 +156,13 @@ internal class OidcProvider(
         nonce: Nonce,
         verifier: CodeVerifier,
     ): Int {
-        val form = FormBody.Builder()
-            .add("grant_type", "authorization_code")
-            .add("code", code)
-            .add("redirect_uri", redirect.toASCIIString())
-            .add("code_verifier", verifier.value)
+        val form =
+            FormBody
+                .Builder()
+                .add("grant_type", "authorization_code")
+                .add("code", code)
+                .add("redirect_uri", redirect.toASCIIString())
+                .add("code_verifier", verifier.value)
         val request = Request.Builder().url(metadata.tokenEndpointURI.toURL())
         if (secret == null) {
             form.add("client_id", clientId.value)
@@ -157,12 +170,16 @@ internal class OidcProvider(
             request.header("Authorization", ClientSecretBasic(clientId, secret).toHTTPAuthorizationHeader())
         }
         val body = form.build()
-        val exchange = object : RequestBody() {
-            override fun contentType() = body.contentType()
-            override fun contentLength() = body.contentLength()
-            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
-            override fun isOneShot() = true
-        }
+        val exchange =
+            object : RequestBody() {
+                override fun contentType() = body.contentType()
+
+                override fun contentLength() = body.contentLength()
+
+                override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+
+                override fun isOneShot() = true
+            }
         val response = OIDCTokenResponse.parse(fetch(request.post(exchange).build()))
         val token = response.oidcTokens.idToken
         require(token is SignedJWT && token.header.algorithm == algorithm)
@@ -176,16 +193,22 @@ internal class OidcProvider(
         require(claims.authorizedParty?.value?.let { it == clientId.value } != false)
         val now = Instant.now()
         require(!claims.issueTime.toInstant().isAfter(now.plusSeconds(30)))
-        require(token.jwtClaimsSet.notBeforeTime?.toInstant()?.isAfter(now.plusSeconds(30)) != true)
+        require(
+            token.jwtClaimsSet.notBeforeTime
+                ?.toInstant()
+                ?.isAfter(now.plusSeconds(30)) != true,
+        )
         return accounts.getValue(claims.subject.value)
     }
 
-    private val http = OkHttpClient.Builder()
-        // Avoid reusing a stale connection without retrying an ambiguous code exchange.
-        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .callTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val http =
+        OkHttpClient
+            .Builder()
+            // Avoid reusing a stale connection without retrying an ambiguous code exchange.
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
 }

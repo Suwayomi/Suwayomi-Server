@@ -11,10 +11,10 @@ import com.nimbusds.oauth2.sdk.id.State
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier
 import com.nimbusds.openid.connect.sdk.Nonce
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
+import io.github.oshai.kotlinlogging.KotlinLogging
+import io.github.reactivecircus.cache4k.Cache
 import io.javalin.config.RoutesConfig
 import io.javalin.http.Context
-import io.github.reactivecircus.cache4k.Cache
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -41,12 +41,30 @@ internal class OidcLogin private constructor(
         val browser: String,
     )
 
-    private val attempts = Cache.Builder<String, Attempt>().expireAfterWrite(5.minutes).maximumCacheSize(1024).build()
-    private class Grant(val userId: Int, val browser: String)
+    private val attempts =
+        Cache
+            .Builder<String, Attempt>()
+            .expireAfterWrite(5.minutes)
+            .maximumCacheSize(1024)
+            .build()
 
-    private val grants = Cache.Builder<String, Grant>().expireAfterWrite(30.seconds).maximumCacheSize(1024).build()
+    private class Grant(
+        val userId: Int,
+        val browser: String,
+    )
 
-    private fun Context.cookie(name: String, value: String, age: Int) {
+    private val grants =
+        Cache
+            .Builder<String, Grant>()
+            .expireAfterWrite(30.seconds)
+            .maximumCacheSize(1024)
+            .build()
+
+    private fun Context.cookie(
+        name: String,
+        value: String,
+        age: Int,
+    ) {
         res().addHeader("Set-Cookie", "$name=$value; Path=/; Max-Age=$age; Secure; HttpOnly; SameSite=Lax")
     }
 
@@ -65,12 +83,13 @@ internal class OidcLogin private constructor(
         require(query.values.all { it.size == 1 })
         val state = query.getValue("state").single()
         val cookie = "__Host-oidc-$state"
-        val attempt = synchronized(attempts) {
-            val pending = requireNotNull(attempts.get(state))
-            require(ctx.cookie(cookie) == pending.browser)
-            attempts.invalidate(state)
-            pending
-        }
+        val attempt =
+            synchronized(attempts) {
+                val pending = requireNotNull(attempts.get(state))
+                require(ctx.cookie(cookie) == pending.browser)
+                attempts.invalidate(state)
+                pending
+            }
         ctx.cookie(cookie, "", 0)
         require("error" !in query)
         val issuer = query["iss"]?.single()
@@ -87,22 +106,44 @@ internal class OidcLogin private constructor(
     }
 
     private fun redeem(ctx: Context) {
-        require(ctx.req().getHeaders("Origin").toList().single() == provider.origin)
-        require(ctx.req().getHeaders("X-Suwayomi-OIDC").toList().single() == "redeem")
-        val selector = ctx.req().getHeaders("X-Suwayomi-OIDC-Attempt").toList().single()
+        require(
+            ctx
+                .req()
+                .getHeaders("Origin")
+                .toList()
+                .single() == provider.origin,
+        )
+        require(
+            ctx
+                .req()
+                .getHeaders("X-Suwayomi-OIDC")
+                .toList()
+                .single() == "redeem",
+        )
+        val selector =
+            ctx
+                .req()
+                .getHeaders("X-Suwayomi-OIDC-Attempt")
+                .toList()
+                .single()
         val cookie = "__Host-oidc-grant-$selector"
-        val userId = synchronized(grants) {
-            val grant = requireNotNull(grants.get(selector))
-            require(ctx.cookie(cookie) == grant.browser)
-            grants.invalidate(selector)
-            grant.userId
-        }
+        val userId =
+            synchronized(grants) {
+                val grant = requireNotNull(grants.get(selector))
+                require(ctx.cookie(cookie) == grant.browser)
+                grants.invalidate(selector)
+                grant.userId
+            }
         ctx.cookie(cookie, "", 0)
         require(transaction { UserAccountTable.selectAll().where { UserAccountTable.id eq userId }.any() })
         ctx.json(runBlocking { Jwt.generateJwt(userId) })
     }
 
-    private fun handle(ctx: Context, endpoint: String, handler: (Context) -> Unit) {
+    private fun handle(
+        ctx: Context,
+        endpoint: String,
+        handler: (Context) -> Unit,
+    ) {
         ctx.header("Cache-Control", "no-store")
         ctx.header("Referrer-Policy", "no-referrer")
         if (serverConfig.authMode.value != AuthMode.UI_LOGIN || ctx.req().requestURI != "$path/$endpoint") {
@@ -128,16 +169,17 @@ internal class OidcLogin private constructor(
         fun register(routes: RoutesConfig) {
             val path = ServerSubpath.maybeAddAsPrefix("/api/auth/oidc")
             val file = File(ApplicationDirs().dataRoot, "oidc.conf")
-            val login = if (file.isFile) {
-                try {
-                    OidcLogin(OidcProvider(file, "$path/callback"), path)
-                } catch (_: Exception) {
-                    logger.warn { "Invalid oidc.conf. OpenID Connect sign-in is disabled." }
+            val login =
+                if (file.isFile) {
+                    try {
+                        OidcLogin(OidcProvider(file, "$path/callback"), path)
+                    } catch (_: Exception) {
+                        logger.warn { "Invalid oidc.conf. OpenID Connect sign-in is disabled." }
+                        null
+                    }
+                } else {
                     null
                 }
-            } else {
-                null
-            }
             routes.get(path) { ctx ->
                 ctx.header("Cache-Control", "no-store")
                 ctx.json(mapOf("enabled" to (login != null && serverConfig.authMode.value == AuthMode.UI_LOGIN)))

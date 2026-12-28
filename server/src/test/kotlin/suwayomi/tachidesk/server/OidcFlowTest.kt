@@ -34,12 +34,12 @@ import tools.jackson.databind.ObjectMapper
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.nio.file.Files
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
-import java.security.KeyStore
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -52,10 +52,17 @@ class OidcFlowTest : GraphQLTest() {
     private val origin = "https://reader.example:8443"
     private val callback = "$origin/api/auth/oidc/callback"
     private val codes = mutableMapOf<String, Pair<String, String>>()
-    private val exchanges = java.util.concurrent.atomic.AtomicInteger()
+    private val exchanges =
+        java.util.concurrent.atomic
+            .AtomicInteger()
 
     private fun serveProvider(trustStore: File) {
-        val cert = HeldCertificate.Builder().rsa2048().addSubjectAlternativeName("127.0.0.1").build()
+        val cert =
+            HeldCertificate
+                .Builder()
+                .rsa2048()
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
         val tls = HandshakeCertificates.Builder().heldCertificate(cert).build()
         provider.httpsConfigurator = HttpsConfigurator(tls.sslContext())
         val store = KeyStore.getInstance("PKCS12")
@@ -63,47 +70,60 @@ class OidcFlowTest : GraphQLTest() {
         store.setCertificateEntry("issuer", cert.certificate)
         trustStore.outputStream().use { store.store(it, "changeit".toCharArray()) }
         provider.createContext("/") { exchange ->
-            val json = when (exchange.requestURI.path) {
-                "/.well-known/openid-configuration" -> """
-                    {"issuer":"$issuer","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token",
-                    "jwks_uri":"$issuer/keys","subject_types_supported":["public"],"response_types_supported":["code"],
-                    "id_token_signing_alg_values_supported":["RS256"],"code_challenge_methods_supported":["S256"],
-                    "authorization_response_iss_parameter_supported":true,
-                    "token_endpoint_auth_methods_supported":["none"]}
-                """.trimIndent()
-                "/keys" -> JWKSet(key.toPublicJWK()).toString()
-                "/token" -> {
-                    val fields = exchange.requestBody.bufferedReader().readText().split('&').associate {
-                        it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8)
+            val json =
+                when (exchange.requestURI.path) {
+                    "/.well-known/openid-configuration" -> {
+                        """
+                        {"issuer":"$issuer","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token",
+                        "jwks_uri":"$issuer/keys","subject_types_supported":["public"],"response_types_supported":["code"],
+                        "id_token_signing_alg_values_supported":["RS256"],"code_challenge_methods_supported":["S256"],
+                        "authorization_response_iss_parameter_supported":true,
+                        "token_endpoint_auth_methods_supported":["none"]}
+                        """.trimIndent()
                     }
-                    val code = fields.getValue("code")
-                    if (code == "unavailable") {
-                        exchanges.incrementAndGet()
-                        exchange.responseHeaders.add("Retry-After", "0")
-                        exchange.sendResponseHeaders(503, -1)
-                        exchange.close()
-                        return@createContext
+
+                    "/keys" -> {
+                        JWKSet(key.toPublicJWK()).toString()
                     }
-                    val (challenge, nonce) = codes.getValue(code)
-                    val digest = MessageDigest.getInstance("SHA-256").digest(fields.getValue("code_verifier").toByteArray())
-                    check(Base64.getUrlEncoder().withoutPadding().encodeToString(digest) == challenge)
-                    check(fields["redirect_uri"] == callback && fields["client_id"] == "reader")
-                    val now = Instant.now()
-                    val claims = JWTClaimsSet.Builder()
-                        .issuer(if (code == "issuer") "https://other.example" else issuer)
-                        .audience(if (code == "audience") "other" else "reader")
-                        .subject(if (code == "unknown" || code == "admin") code else "reader")
-                        .issueTime(Date.from(now.minusSeconds(120)))
-                        .expirationTime(Date.from(if (code == "expired") now.minusSeconds(60) else now.plusSeconds(60)))
-                        .claim("nonce", if (code == "nonce") "wrong" else nonce)
-                        .claim("azp", if (code == "azp") "other" else "reader")
-                        .build()
-                    val token = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test").build(), claims)
-                    token.sign(RSASSASigner(if (code == "signature") RSAKeyGenerator(2048).generate() else key))
-                    """{"access_token":"unused","token_type":"Bearer","id_token":"${token.serialize()}"}"""
+
+                    "/token" -> {
+                        val fields =
+                            exchange.requestBody.bufferedReader().readText().split('&').associate {
+                                it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8)
+                            }
+                        val code = fields.getValue("code")
+                        if (code == "unavailable") {
+                            exchanges.incrementAndGet()
+                            exchange.responseHeaders.add("Retry-After", "0")
+                            exchange.sendResponseHeaders(503, -1)
+                            exchange.close()
+                            return@createContext
+                        }
+                        val (challenge, nonce) = codes.getValue(code)
+                        val digest = MessageDigest.getInstance("SHA-256").digest(fields.getValue("code_verifier").toByteArray())
+                        check(Base64.getUrlEncoder().withoutPadding().encodeToString(digest) == challenge)
+                        check(fields["redirect_uri"] == callback && fields["client_id"] == "reader")
+                        val now = Instant.now()
+                        val claims =
+                            JWTClaimsSet
+                                .Builder()
+                                .issuer(if (code == "issuer") "https://other.example" else issuer)
+                                .audience(if (code == "audience") "other" else "reader")
+                                .subject(if (code == "unknown" || code == "admin") code else "reader")
+                                .issueTime(Date.from(now.minusSeconds(120)))
+                                .expirationTime(Date.from(if (code == "expired") now.minusSeconds(60) else now.plusSeconds(60)))
+                                .claim("nonce", if (code == "nonce") "wrong" else nonce)
+                                .claim("azp", if (code == "azp") "other" else "reader")
+                                .build()
+                        val token = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test").build(), claims)
+                        token.sign(RSASSASigner(if (code == "signature") RSAKeyGenerator(2048).generate() else key))
+                        """{"access_token":"unused","token_type":"Bearer","id_token":"${token.serialize()}"}"""
+                    }
+
+                    else -> {
+                        error("Unexpected endpoint")
+                    }
                 }
-                else -> error("Unexpected endpoint")
-            }
             val bytes = json.toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
@@ -126,48 +146,71 @@ class OidcFlowTest : GraphQLTest() {
             serveProvider(trustStore)
             System.setProperty("javax.net.ssl.trustStore", trustStore.path)
             System.setProperty("javax.net.ssl.trustStorePassword", "changeit")
-            file.writeText("""
+            file.writeText(
+                """
                 issuer = "$issuer"
                 origin = "https://Reader.Example:8443"
                 clientId = "reader"
                 accounts = [{issuer = "$issuer", subject = "admin", userId = 1}, {issuer = "$issuer", subject = "reader", userId = $reader}]
-            """.trimIndent())
-            val app = Javalin.create {
-                it.jsonMapper(JavalinJackson3())
-                it.routes.defineCore()
-                it.routes.apiBuilder { path("api/") { GraphQL.defineEndpoints() } }
-            }.start("127.0.0.1", 0)
+                """.trimIndent(),
+            )
+            val app =
+                Javalin
+                    .create {
+                        it.jsonMapper(JavalinJackson3())
+                        it.routes.defineCore()
+                        it.routes.apiBuilder { path("api/") { GraphQL.defineEndpoints() } }
+                    }.start("127.0.0.1", 0)
             try {
                 val root = "http://127.0.0.1:${app.port()}/api"
                 val cookies = mutableListOf<String>()
+
                 fun complete(code: String): String? {
                     val start = Request.Builder().url("$root/auth/oidc/start").build()
-                    val (auth, browser) = http.newCall(start).execute().use {
-                        assertEquals(302, it.code)
-                        it.header("Location")!!.toHttpUrl() to it.header("Set-Cookie")!!.substringBefore(';')
-                    }
+                    val (auth, browser) =
+                        http.newCall(start).execute().use {
+                            assertEquals(302, it.code)
+                            it.header("Location")!!.toHttpUrl() to it.header("Set-Cookie")!!.substringBefore(';')
+                        }
                     assertEquals("S256", auth.queryParameter("code_challenge_method"))
                     assertEquals("openid", auth.queryParameter("scope"))
                     assertEquals(callback, auth.queryParameter("redirect_uri"))
                     assertNull(auth.queryParameter("code_verifier"))
                     codes[code] = auth.queryParameter("code_challenge")!! to auth.queryParameter("nonce")!!
                     val url = "$root/auth/oidc/callback?code=$code&state=${auth.queryParameter("state")}&iss=$issuer"
-                    val request = Request.Builder().url(url).header("Cookie", browser).build()
+                    val request =
+                        Request
+                            .Builder()
+                            .url(url)
+                            .header("Cookie", browser)
+                            .build()
                     http.newCall(request.newBuilder().removeHeader("Cookie").build()).execute().use {
                         assertEquals("/?oidc=error", it.header("Location"))
                     }
                     if (code == "missing-iss" || code == "wrong-iss") {
-                        val invalid = if (code == "missing-iss") url.substringBefore("&iss=") else url.replace("&iss=$issuer", "&iss=https://other.example")
+                        val invalid =
+                            if (code ==
+                                "missing-iss"
+                            ) {
+                                url.substringBefore("&iss=")
+                            } else {
+                                url.replace("&iss=$issuer", "&iss=https://other.example")
+                            }
                         http.newCall(request.newBuilder().url(invalid).build()).execute().use {
                             assertEquals("/?oidc=error", it.header("Location"))
                         }
                         return null
                     }
-                    val selector = http.newCall(request).execute().use {
-                        val result = (origin + it.header("Location")).toHttpUrl()
-                        it.header("Set-Cookie")?.substringBefore(';')?.takeIf { cookie -> !cookie.endsWith("=") }?.let(cookies::add)
-                        result.queryParameter("oidcAttempt")
-                    }
+                    val selector =
+                        http.newCall(request).execute().use {
+                            val result = (origin + it.header("Location")).toHttpUrl()
+                            it
+                                .header("Set-Cookie")
+                                ?.substringBefore(';')
+                                ?.takeIf { cookie -> !cookie.endsWith("=") }
+                                ?.let(cookies::add)
+                            result.queryParameter("oidcAttempt")
+                        }
                     http.newCall(request).execute().use { assertEquals("/?oidc=error", it.header("Location")) }
                     return selector
                 }
@@ -178,19 +221,30 @@ class OidcFlowTest : GraphQLTest() {
                     requestOrigin: String = origin,
                     cookie: String? = cookies.joinToString("; "),
                 ): Int? {
-                    val request = Request.Builder().url("$root/auth/oidc/redeem")
-                        .apply { if (cookie != null) header("Cookie", cookie) }
-                        .header("Origin", requestOrigin)
-                        .header("X-Suwayomi-OIDC", "redeem")
-                        .header("X-Suwayomi-OIDC-Attempt", selector)
-                        .post(ByteArray(0).toRequestBody()).build()
-                    val token = http.newCall(request).execute().use {
-                        assertEquals(expected, it.code)
-                        if (it.code != 200) return null
-                        ObjectMapper().readTree(it.body.string()).get("accessToken").asString()
-                    }
+                    val request =
+                        Request
+                            .Builder()
+                            .url("$root/auth/oidc/redeem")
+                            .apply { if (cookie != null) header("Cookie", cookie) }
+                            .header("Origin", requestOrigin)
+                            .header("X-Suwayomi-OIDC", "redeem")
+                            .header("X-Suwayomi-OIDC-Attempt", selector)
+                            .post(ByteArray(0).toRequestBody())
+                            .build()
+                    val token =
+                        http.newCall(request).execute().use {
+                            assertEquals(expected, it.code)
+                            if (it.code != 200) return null
+                            ObjectMapper().readTree(it.body.string()).get("accessToken").asString()
+                        }
                     val query = """{"query":"{ user { id } }"}""".toRequestBody("application/json".toMediaType())
-                    val graph = Request.Builder().url("$root/graphql").header("Authorization", "Bearer $token").post(query).build()
+                    val graph =
+                        Request
+                            .Builder()
+                            .url("$root/graphql")
+                            .header("Authorization", "Bearer $token")
+                            .post(query)
+                            .build()
                     return http.newCall(graph).execute().use {
                         ObjectMapper().readTree(it.body.string()).at("/data/user/id").asInt()
                     }
@@ -217,10 +271,16 @@ class OidcFlowTest : GraphQLTest() {
             }
         } finally {
             provider.stop(0)
-            if (originalTls == null) System.clearProperty("javax.net.ssl.trustStore")
-            else System.setProperty("javax.net.ssl.trustStore", originalTls)
-            if (originalPassword == null) System.clearProperty("javax.net.ssl.trustStorePassword")
-            else System.setProperty("javax.net.ssl.trustStorePassword", originalPassword)
+            if (originalTls == null) {
+                System.clearProperty("javax.net.ssl.trustStore")
+            } else {
+                System.setProperty("javax.net.ssl.trustStore", originalTls)
+            }
+            if (originalPassword == null) {
+                System.clearProperty("javax.net.ssl.trustStorePassword")
+            } else {
+                System.setProperty("javax.net.ssl.trustStorePassword", originalPassword)
+            }
             trustStore.delete()
             serverConfig.authMode.value = originalMode
             file.delete()
