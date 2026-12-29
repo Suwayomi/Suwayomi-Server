@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Database**) Add indexes on ChapterTable and ChapterUserTable for faster queries
 - (**Database/Settings/API**) Add setting `databaseSchema` to be able to configure the database schema name
 - (**Database/Settings/API**) Add setting `hikariMaxPoolSize` to be able to configure the maximum number of connections to the database
+- (**Downloads**) Add option to split tall images
 - (**Extension/Android**) Implement android.net.Network*
 - (**Extension/Android**) Implement the offscreen display classes (`ImageReader`, `DisplayManager`, `VirtualDisplay`, `Presentation`), `HandlerThread`, `MotionEvent` and the parent/child bookkeeping of `ViewGroup`
 - (**WebView**) Forward touch events dispatched to a WebView to the browser
@@ -39,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Backup**) Restore reading history for existing chapters omitted from a file backup's chapter records
 - (**Backup/API**) Fix restore mutations timing out when progress notifications arrive before subscription
 - (**Downloads**) Fix downloaded chapters not opening after their extension is uninstalled
+- (**Downloads**) Convert the pages a live read already cached when downloading a chapter
+- (**Downloads**) Fix live reads and downloads of a chapter racing on the page cache
 - (**Downloads**) Skip chapters that no longer exist when enqueuing downloads instead of failing the whole request
 - (**Downloads/API**) Avoid repeating an existing CBZ suffix in exported chapter archive filenames
 - (**Downloads/API**) Expose download error messages

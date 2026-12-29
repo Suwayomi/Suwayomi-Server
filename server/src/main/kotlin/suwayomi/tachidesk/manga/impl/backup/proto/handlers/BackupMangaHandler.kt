@@ -8,6 +8,7 @@ package suwayomi.tachidesk.manga.impl.backup.proto.handlers
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.Case
@@ -15,6 +16,7 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
@@ -32,6 +34,7 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 import suwayomi.tachidesk.manga.impl.CategoryManga
 import suwayomi.tachidesk.manga.impl.Chapter
 import suwayomi.tachidesk.manga.impl.Chapter.modifyChaptersMetas
+import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.Manga.clearThumbnail
 import suwayomi.tachidesk.manga.impl.Manga.modifyMangasMetas
@@ -44,12 +47,14 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
 import suwayomi.tachidesk.manga.impl.track.tracker.model.toTrack
 import suwayomi.tachidesk.manga.impl.track.tracker.model.toTrackRecordDataClass
+import suwayomi.tachidesk.manga.impl.util.storage.SplitPageLayout
 import suwayomi.tachidesk.manga.model.dataclass.TrackRecordDataClass
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaStatus
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.PageTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.database.dbTransaction
 import java.util.Date
@@ -143,6 +148,12 @@ object BackupMangaHandler {
                         val chapterToMeta =
                             Chapter.getChaptersMetaMaps(userId, chapters.map { it[ChapterTable.id].value })
 
+                        val splitPageLayouts =
+                            getSplitPageLayouts(
+                                mangaId,
+                                chapters.filter { (it.getOrNull(ChapterUserTable.lastPageRead) ?: 0) > 0 },
+                            )
+
                         backupManga.chapters =
                             chapters.map {
                                 BackupChapter(
@@ -151,7 +162,7 @@ object BackupMangaHandler {
                                     scanlator = it[ChapterTable.scanlator],
                                     read = it.getOrNull(ChapterUserTable.isRead) ?: false,
                                     bookmark = it.getOrNull(ChapterUserTable.isBookmarked) ?: false,
-                                    lastPageRead = it.getOrNull(ChapterUserTable.lastPageRead) ?: 0,
+                                    lastPageRead = it.lastPageReadAsSourcePage(splitPageLayouts),
                                     dateFetch = it[ChapterTable.fetchedAt].seconds.inWholeMilliseconds,
                                     dateUpload = it[ChapterTable.date_upload],
                                     chapterNumber = it[ChapterTable.chapter_number],
@@ -486,6 +497,18 @@ object BackupMangaHandler {
             }
 
         if (chaptersToUpdateToDbChapter.isNotEmpty()) {
+            val splitPageLayouts =
+                if (flags.includeChapters) {
+                    getSplitPageLayouts(
+                        mangaId,
+                        chaptersToUpdateToDbChapter
+                            .filter { (backupChapter, _) -> backupChapter.lastPageRead > 0 }
+                            .map { (_, dbChapter) -> dbChapter },
+                    )
+                } else {
+                    emptyMap()
+                }
+
             ChapterUserTable.batchUpsert(
                 chaptersToUpdateToDbChapter,
                 ChapterUserTable.user,
@@ -499,14 +522,17 @@ object BackupMangaHandler {
                 if (flags.includeChapters) {
                     if (syncMode == SyncRestoreMode.ADOPT) {
                         this[ChapterUserTable.isRead] = backupChapter.read
-                        this[ChapterUserTable.lastPageRead] = backupChapter.lastPageRead.coerceAtLeast(0)
+                        this[ChapterUserTable.lastPageRead] =
+                            backupChapter.lastPageReadAsDownloadedPage(dbChapter, splitPageLayouts)
                         this[ChapterUserTable.isBookmarked] = backupChapter.bookmark
                     } else {
                         this[ChapterUserTable.isRead] =
                             backupChapter.read || (userData?.get(ChapterUserTable.isRead) ?: false)
                         this[ChapterUserTable.lastPageRead] =
-                            max(backupChapter.lastPageRead, userData?.get(ChapterUserTable.lastPageRead) ?: 0)
-                                .coerceAtLeast(0)
+                            max(
+                                backupChapter.lastPageReadAsDownloadedPage(dbChapter, splitPageLayouts),
+                                userData?.get(ChapterUserTable.lastPageRead) ?: 0,
+                            ).coerceAtLeast(0)
                         this[ChapterUserTable.isBookmarked] =
                             backupChapter.bookmark || (userData?.get(ChapterUserTable.isBookmarked) ?: false)
                     }
@@ -658,4 +684,54 @@ object BackupMangaHandler {
     }
 
     private fun TrackRecordDataClass.forComparison() = this.copy(id = 0, mangaId = 0)
+
+    // Backups exchange source pages: split pages only exist in this server's download
+    private fun ResultRow.lastPageReadAsSourcePage(splitPageLayouts: Map<Int, SplitPageLayout>): Int {
+        val lastPageRead = getOrNull(ChapterUserTable.lastPageRead) ?: 0
+        return splitPageLayouts[this[ChapterTable.id].value]?.toSourceIndex(lastPageRead) ?: lastPageRead
+    }
+
+    private fun BackupChapter.lastPageReadAsDownloadedPage(
+        dbChapter: ResultRow,
+        splitPageLayouts: Map<Int, SplitPageLayout>,
+    ): Int {
+        val lastPageRead = lastPageRead.coerceAtLeast(0)
+        return splitPageLayouts[dbChapter[ChapterTable.id].value]?.toDownloadedIndex(lastPageRead) ?: lastPageRead
+    }
+
+    /**
+     * The layouts of the [chapters] whose download has split pages.
+     *
+     * A split chapter has more downloaded pages than source pages, so the others are ruled out from the database:
+     * only a chapter whose counts differ, or whose source pages aren't stored, has its download opened.
+     */
+    private fun getSplitPageLayouts(
+        mangaId: Int,
+        chapters: List<ResultRow>,
+    ): Map<Int, SplitPageLayout> {
+        val downloadedPageCounts =
+            chapters
+                .filter { it[ChapterTable.isDownloaded] }
+                .associate { it[ChapterTable.id].value to it[ChapterTable.pageCount] }
+        if (downloadedPageCounts.isEmpty()) return emptyMap()
+
+        val pageRowCount = PageTable.id.count()
+        val sourcePageCounts =
+            transaction {
+                PageTable
+                    .select(PageTable.chapter, pageRowCount)
+                    .where { PageTable.chapter inList downloadedPageCounts.keys }
+                    .groupBy(PageTable.chapter)
+                    .associate { it[PageTable.chapter].value to it[pageRowCount].toInt() }
+            }
+
+        return downloadedPageCounts
+            .filter { (chapterId, pageCount) -> sourcePageCounts[chapterId] != pageCount }
+            .keys
+            .mapNotNull { chapterId ->
+                runBlocking { ChapterDownloadHelper.getSplitPageLayout(mangaId, chapterId) }
+                    ?.takeIf { it.hasSplitPages }
+                    ?.let { chapterId to it }
+            }.toMap()
+    }
 }
