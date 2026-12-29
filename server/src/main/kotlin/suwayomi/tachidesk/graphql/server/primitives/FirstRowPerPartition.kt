@@ -37,11 +37,13 @@ fun <ID : Any> ColumnSet.firstRowPerPartition(
 ): List<ResultRow> {
     val key = keys.set.fields.single()
     val inPartition = EqOp(partitionBy, key)
+    // The partition is constant within a key, so leading with it changes nothing to the order, but H2 only reads an
+    // index in order when the ORDER BY starts with the index's first column: without it, it sorts the whole partition
     val firstOfKey =
         rankedOn
             .select(idColumn)
             .where(if (where == null) inPartition else inPartition and where)
-            .orderBy(*(orderBy + (idColumn to SortOrder.ASC)).toTypedArray())
+            .orderBy(*(listOf(partitionBy to SortOrder.ASC) + orderBy + (idColumn to SortOrder.ASC)).toTypedArray())
             .limit(1)
     val firstId = wrapAsExpression<EntityID<ID>>(firstOfKey).alias("first_id")
     val firstRows = keys.copy().adjustSelect { select(firstId) }.alias("first_rows")
