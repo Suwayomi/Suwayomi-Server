@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.util.chapter.ChapterRecognition
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import eu.kanade.tachiyomi.util.storage.EpubFile
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.github.reactivecircus.cache4k.Cache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -55,6 +56,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 import com.github.junrar.Archive as JunrarArchive
 
 class LocalSource(
@@ -341,7 +343,6 @@ class LocalSource(
     // Filters
     override fun getFilterList() = FilterList(OrderBy.Popular())
 
-    // TODO Fix Memory Leak
     override suspend fun getPageList(chapter: SChapter): List<Page> =
         when (val format = getFormat(chapter)) {
             is Format.Directory -> {
@@ -361,7 +362,7 @@ class LocalSource(
             is Format.Zip -> {
                 val loader = ZipPageLoader(format.file)
                 val pages = loader.getPages()
-                pageCache[chapter.url] = pages.map { it.stream!! }
+                pageCache.put(chapter.url, pages.map { it.stream!! })
 
                 pages
             }
@@ -369,7 +370,7 @@ class LocalSource(
             is Format.Rar -> {
                 val loader = RarPageLoader(format.file)
                 val pages = loader.getPages()
-                pageCache[chapter.url] = pages.map { it.stream!! }
+                pageCache.put(chapter.url, pages.map { it.stream!! })
 
                 pages
             }
@@ -377,7 +378,7 @@ class LocalSource(
             is Format.Epub -> {
                 val loader = EpubPageLoader(format.file)
                 val pages = loader.getPages()
-                pageCache[chapter.url] = pages.map { it.stream!! }
+                pageCache.put(chapter.url, pages.map { it.stream!! })
 
                 pages
             }
@@ -467,7 +468,14 @@ class LocalSource(
 
         private val applicationDirs: ApplicationDirs by injectLazy()
 
-        val pageCache: MutableMap<String, List<() -> InputStream>> = mutableMapOf()
+        const val MAX_PAGE_CACHE_SIZE = 50L
+
+        val pageCache: Cache<String, List<() -> InputStream>> =
+            Cache
+                .Builder<String, List<() -> InputStream>>()
+                .expireAfterAccess(30.minutes)
+                .maximumCacheSize(MAX_PAGE_CACHE_SIZE)
+                .build()
 
         fun register() {
             transaction {
