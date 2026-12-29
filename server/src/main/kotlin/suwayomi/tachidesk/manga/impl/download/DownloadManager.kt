@@ -441,6 +441,7 @@ object DownloadManager {
             downloadChapter.state = Queued
             downloadChapter.progress = 0f
             downloadChapter.errorMessage = null
+            downloadChapter.nextRetryAt = 0L
 
             return downloadChapter
         }
