@@ -8,9 +8,13 @@ package suwayomi.tachidesk.manga.model.table
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import org.jetbrains.exposed.v1.core.ReferenceOption
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.leftJoin
+import org.jetbrains.exposed.v1.jdbc.Query
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 
 object ChapterUserTable : IntIdTable() {
@@ -42,3 +46,16 @@ fun ChapterTable.getWithUserData(userId: Int) =
         otherColumn = { ChapterUserTable.chapter },
         additionalConstraint = { ChapterUserTable.user eq userId },
     )
+
+/**
+ * The chapters the user read after [date], starting from the user's rows. [getWithUserData] starts from every chapter
+ * instead, whether the user has a row for it or not.
+ */
+fun ChapterTable.selectReadAfter(
+    userId: Int,
+    date: Long,
+): Query =
+    ChapterUserTable
+        .innerJoin(ChapterTable)
+        .selectAll()
+        .where { (ChapterUserTable.user eq userId) and (ChapterUserTable.lastReadAt greater date) }
