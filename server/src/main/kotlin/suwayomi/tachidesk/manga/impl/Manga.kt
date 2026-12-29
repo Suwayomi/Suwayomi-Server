@@ -43,7 +43,6 @@ import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.impl.download.fileProvider.impl.MissingThumbnailException
-import suwayomi.tachidesk.manga.impl.util.network.await
 import suwayomi.tachidesk.manga.impl.util.network.isHostUnreachable
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrNull
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrStub
@@ -69,6 +68,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private val logger = KotlinLogging.logger { }
 
@@ -252,6 +253,7 @@ object Manga {
                 it[MangaTable.memo] = sManga.memo
             }
         }
+        clearThumbnailFailure(mangaEntry[MangaTable.id].value)
 
         return sManga
     }
@@ -395,6 +397,7 @@ object Manga {
         source: HttpSource,
         mangaEntry: ResultRow,
         refreshUrl: Boolean = false,
+        onUrlRefreshed: (String?) -> Unit = {},
     ): Response {
         val mangaId = mangaEntry[MangaTable.id].value
 
@@ -403,7 +406,7 @@ object Manga {
 
         val thumbnailUrl =
             if (refreshThumbnailUrl) {
-                fetchThumbnailUrl(mangaId)
+                fetchThumbnailUrl(mangaId).also(onUrlRefreshed)
             } else {
                 mangaEntry[MangaTable.thumbnail_url]
             } ?: throw NullPointerException("No thumbnail found")
@@ -427,24 +430,25 @@ object Manga {
                 throw e
             }
 
-            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
+            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true, onUrlRefreshed = onUrlRefreshed)
         } catch (e: IOException) {
             // The source may have moved its images to another CDN
             if (refreshUrl || !e.isHostUnreachable()) {
                 throw e
             }
 
-            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
+            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true, onUrlRefreshed = onUrlRefreshed)
         }
     }
 
     private suspend fun fetchSourceThumbnailResponse(
         source: Source,
         mangaEntry: ResultRow,
+        onUrlRefreshed: (String?) -> Unit = {},
     ): Response =
         when (source) {
             is HttpSource -> {
-                fetchHttpSourceMangaThumbnail(source, mangaEntry)
+                fetchHttpSourceMangaThumbnail(source, mangaEntry, onUrlRefreshed = onUrlRefreshed)
             }
 
             is StubSource -> {
@@ -454,7 +458,7 @@ object Manga {
                 network.client
                     .newCall(
                         GET(thumbnailUrl, cache = CacheControl.FORCE_NETWORK),
-                    ).await()
+                    ).awaitSuccess()
             }
 
             else -> {
@@ -462,11 +466,80 @@ object Manga {
             }
         }
 
+    private data class CachedThumbnailFailure(
+        val thumbnailUrl: String?,
+        val failure: Exception,
+    ) {
+        fun replay(): Nothing =
+            when (failure) {
+                is HttpException -> throw HttpException(failure.code)
+                is IOException -> throw IOException(failure.message, failure)
+                else -> throw failure
+            }
+    }
+
+    private fun buildThumbnailFailureCache(timeSource: TimeSource = TimeSource.Monotonic): Cache<Int, CachedThumbnailFailure> =
+        Cache
+            .Builder<Int, CachedThumbnailFailure>()
+            .expireAfterWrite(THUMBNAIL_FAILURE_TTL)
+            .timeSource(timeSource)
+            .build()
+
+    @Volatile
+    private var thumbnailFailures: Cache<Int, CachedThumbnailFailure> = buildThumbnailFailureCache()
+
+    internal fun resetThumbnailFailureCache(timeSource: TimeSource = TimeSource.Monotonic) {
+        thumbnailFailures = buildThumbnailFailureCache(timeSource)
+    }
+
+    internal fun clearThumbnailFailure(mangaId: Int) {
+        thumbnailFailures.invalidate(mangaId)
+    }
+
+    internal fun clearThumbnailFailures() {
+        thumbnailFailures.invalidateAll()
+    }
+
+    private fun recordThumbnailFailure(
+        mangaId: Int,
+        attemptedUrl: String?,
+        failure: Exception,
+    ) {
+        val storedFailure =
+            if (failure.javaClass == IOException::class.java && failure.cause is IOException) {
+                failure.cause as IOException
+            } else {
+                failure
+            }
+        thumbnailFailures.put(mangaId, CachedThumbnailFailure(attemptedUrl, storedFailure))
+    }
+
     suspend fun fetchMangaThumbnailResponse(mangaId: Int): Response {
         val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
-        val source = getSourceOrStub(mangaEntry[MangaTable.sourceReference])
+        val currentUrl = mangaEntry[MangaTable.thumbnail_url]
+        thumbnailFailures.get(mangaId)?.let { cached ->
+            if (cached.thumbnailUrl == currentUrl) {
+                cached.replay()
+            }
+        }
 
-        return fetchSourceThumbnailResponse(source, mangaEntry)
+        val source = getSourceOrStub(mangaEntry[MangaTable.sourceReference])
+        var attemptedUrl = currentUrl
+        return try {
+            val response = fetchSourceThumbnailResponse(source, mangaEntry) { attemptedUrl = it }
+            if (response.code != 200) {
+                response.close()
+                throw HttpException(response.code)
+            }
+            clearThumbnailFailure(mangaId)
+            response
+        } catch (e: HttpException) {
+            recordThumbnailFailure(mangaId, attemptedUrl, e)
+            throw e
+        } catch (e: IOException) {
+            recordThumbnailFailure(mangaId, attemptedUrl, e)
+            throw e
+        }
     }
 
     suspend fun fetchMangaThumbnail(
@@ -479,7 +552,7 @@ object Manga {
         val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
         val sourceId = mangaEntry[MangaTable.sourceReference]
 
-        return when (val source = getSourceOrStub(sourceId)) {
+        return when (getSourceOrStub(sourceId)) {
             is LocalSource -> {
                 val imageFile =
                     mangaEntry[MangaTable.thumbnail_url]?.let {
@@ -498,7 +571,7 @@ object Manga {
 
             else -> {
                 getImageResponse(cacheSaveDir, fileName, staleBefore) {
-                    fetchSourceThumbnailResponse(source, mangaEntry)
+                    fetchMangaThumbnailResponse(mangaId)
                 }
             }
         }
@@ -539,6 +612,7 @@ object Manga {
     fun clearThumbnail(mangaId: Int) {
         val fileName = mangaId.toString()
 
+        clearThumbnailFailure(mangaId)
         clearCachedImage(applicationDirs.tempThumbnailCacheRoot, fileName)
         clearCachedImage(applicationDirs.thumbnailDownloadsRoot, fileName)
     }
@@ -603,3 +677,5 @@ object Manga {
         return true
     }
 }
+
+private val THUMBNAIL_FAILURE_TTL = 90.seconds

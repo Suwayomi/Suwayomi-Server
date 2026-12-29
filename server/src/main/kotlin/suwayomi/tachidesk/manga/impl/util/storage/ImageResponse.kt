@@ -10,15 +10,19 @@ package suwayomi.tachidesk.manga.impl.util.storage
 import libcore.net.MimeUtils
 import okhttp3.Response
 import okhttp3.internal.closeQuietly
+import suwayomi.tachidesk.manga.impl.util.KeyedMutex
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.coroutines.cancellation.CancellationException
 
 object ImageResponse {
+    private val pathMutex = KeyedMutex<String>()
+
     private fun pathToInputStream(path: String): InputStream = FileInputStream(path).buffered()
 
     private val knownExtensions = ImageUtil.ImageType.entries.map { it.extension } + listOf("jpeg", "tmp")
@@ -67,28 +71,42 @@ object ImageResponse {
         staleBefore: Long = 0,
         fetcher: suspend () -> Response,
     ): Pair<InputStream, String> {
-        File(saveDir).mkdirs()
+        val lockKey =
+            Path
+                .of(saveDir, fileName)
+                .toAbsolutePath()
+                .normalize()
+                .toString()
 
-        val cachedFile = findFileNameStartingWith(saveDir, fileName)
-        val filePath = "$saveDir/$fileName"
+        return pathMutex.withLock(lockKey) {
+            File(saveDir).mkdirs()
 
-        // in case the cached file is a ".tmp" file something went wrong with the previous download, and it has to be downloaded again
-        val reusableCachedFile = cachedFile?.takeUnless { it.endsWith(".tmp") }
+            val cachedFile = findFileNameStartingWith(saveDir, fileName)
+            val filePath = "$saveDir/$fileName"
 
-        if (reusableCachedFile == null) {
-            return fetchAndSaveImage(saveDir, fileName, fetcher)
-        }
+            val reusableCachedFile =
+                if (cachedFile?.endsWith(".tmp") == true) {
+                    File(cachedFile).delete()
+                    null
+                } else {
+                    cachedFile
+                }
 
-        if (File(reusableCachedFile).lastModified() >= staleBefore) {
-            return getCachedImageResponse(reusableCachedFile, filePath)
-        }
+            if (reusableCachedFile == null) {
+                return@withLock fetchAndSaveImage(saveDir, fileName, fetcher)
+            }
 
-        return try {
-            refreshCachedImage(reusableCachedFile, filePath, fetcher)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            getCachedImageResponse(reusableCachedFile, filePath)
+            if (File(reusableCachedFile).lastModified() >= staleBefore) {
+                return@withLock getCachedImageResponse(reusableCachedFile, filePath)
+            }
+
+            try {
+                refreshCachedImage(reusableCachedFile, filePath, fetcher)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                getCachedImageResponse(reusableCachedFile, filePath)
+            }
         }
     }
 
@@ -113,7 +131,6 @@ object ImageResponse {
                 throw Exception("request error! ${response.code}")
             }
         } catch (e: IOException) {
-            // make sure no partial download remains
             clearCachedImage(saveDir, fileName)
             throw e
         } finally {
@@ -151,49 +168,55 @@ object ImageResponse {
                 currentImage.delete()
             }
             return pathToInputStream(actualSavePath) to imageType
-        } catch (e: IOException) {
-            File("$filePath.tmp").delete()
-            throw e
         } finally {
             response.closeQuietly()
         }
     }
 
-    /** Save image safely */
     fun saveImage(
         filePath: String,
         image: InputStream,
         mimeType: String?,
     ): Pair<String, String> {
-        val mimeType = mimeType?.takeIf { it.startsWith("image/") }?.lowercase()
-        val tmpSavePath = "$filePath.tmp"
-        val tmpSaveFile = File(tmpSavePath)
-        image.use { input -> tmpSaveFile.outputStream().use { output -> input.copyTo(output) } }
+        val normalizedMime =
+            mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.startsWith("image/") }
+        val targetPath = Path.of(filePath).toAbsolutePath().normalize()
+        val parentDir = targetPath.parent.also { Files.createDirectories(it) }
+        val hiddenStagingFile = Files.createTempFile(parentDir, ".${targetPath.fileName}-", ".tmp")
+        try {
+            image.use { input ->
+                Files.newOutputStream(hiddenStagingFile).use { output -> input.copyTo(output) }
+            }
 
-        // find image type
-        val imageType =
-            ImageUtil.findImageType { tmpSaveFile.inputStream() }
-                ?: ImageUtil.ImageType.entries.find {
-                    it.mime == mimeType
-                }
-        val extension =
-            imageType?.extension ?: mimeType?.let {
-                MimeUtils.guessExtensionFromMimeType(it)
-            } ?: "jpg"
+            val imageType =
+                ImageUtil.findImageType { Files.newInputStream(hiddenStagingFile) }
+                    ?: ImageUtil.ImageType.entries.find { it.mime == normalizedMime }
+            val extension =
+                imageType?.extension
+                    ?: normalizedMime?.let { MimeUtils.guessExtensionFromMimeType(it) }
+                    ?: "jpg"
 
-        val actualSavePath = "$filePath.$extension"
-
-        Files.move(tmpSaveFile.toPath(), File(actualSavePath).toPath(), StandardCopyOption.REPLACE_EXISTING)
-        return Pair(actualSavePath, imageType?.mime ?: mimeType ?: "image/jpeg")
+            val actualSavePath = "$filePath.$extension"
+            Files.move(hiddenStagingFile, Path.of(actualSavePath), StandardCopyOption.REPLACE_EXISTING)
+            return Pair(actualSavePath, imageType?.mime ?: normalizedMime ?: "image/jpeg")
+        } finally {
+            Files.deleteIfExists(hiddenStagingFile)
+        }
     }
 
     fun clearCachedImage(
         saveDir: String,
         fileName: String,
     ) {
-        val cachedFile = findFileNameStartingWith(saveDir, fileName)
-        cachedFile?.also {
-            File(it).delete()
+        while (true) {
+            val cachedFile = findFileNameStartingWith(saveDir, fileName) ?: break
+            if (!File(cachedFile).delete()) {
+                break
+            }
         }
     }
 
