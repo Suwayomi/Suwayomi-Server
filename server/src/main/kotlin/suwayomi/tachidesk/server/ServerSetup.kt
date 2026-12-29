@@ -50,6 +50,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupExport
 import suwayomi.tachidesk.manga.impl.download.DownloadManager
 import suwayomi.tachidesk.manga.impl.extension.Extension
 import suwayomi.tachidesk.manga.impl.extension.ExtensionStoreService
+import suwayomi.tachidesk.manga.impl.extension.ExtensionsList
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.manga.impl.update.Updater
 import suwayomi.tachidesk.manga.impl.util.lang.renameTo
@@ -482,6 +483,13 @@ fun applicationSetup() {
 
     // start automated backups
     ProtoBackupExport.scheduleAutomatedBackupTask()
+
+    // start automated extension updates
+    ExtensionsList.scheduleAutoUpdateTask()
+    serverConfig.subscribeTo(
+        serverConfig.autoUpdateExtensionsInterval,
+        { _ -> ExtensionsList.scheduleAutoUpdateTask() },
+    )
 
     // start DownloadManager and restore + resume downloads
     DownloadManager.restoreAndResumeDownloads()

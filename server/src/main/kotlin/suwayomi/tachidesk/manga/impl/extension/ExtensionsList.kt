@@ -7,13 +7,22 @@ package suwayomi.tachidesk.manga.impl.extension
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import android.app.Application
+import android.content.Context
 import eu.kanade.tachiyomi.source.local.LocalSource
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
@@ -28,14 +37,112 @@ import suwayomi.tachidesk.manga.model.dataclass.ExtensionDataClass
 import suwayomi.tachidesk.manga.model.dataclass.ExtensionInfo
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.StubSourceTable
+import suwayomi.tachidesk.server.serverConfig
+import suwayomi.tachidesk.util.HAScheduler
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 object ExtensionsList {
     private val logger = KotlinLogging.logger {}
+    private val autoUpdateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoUpdateMutex = Mutex()
+    private val preferences by lazy { Injekt.get<Application>().getSharedPreferences("server_util", Context.MODE_PRIVATE) }
+
+    private const val LAST_AUTO_UPDATE_KEY = "lastAutomatedExtensionUpdate"
+    private var currentAutoUpdateTaskId = ""
 
     var lastUpdateCheck: Long = 0
     var updateMap = ConcurrentHashMap<String, ExtensionInfo>()
+
+    fun scheduleAutoUpdateTask() {
+        HAScheduler.deschedule(currentAutoUpdateTaskId)
+        currentAutoUpdateTaskId = ""
+
+        val intervalHours = serverConfig.autoUpdateExtensionsInterval.value
+        if (intervalHours <= 0.0) {
+            return
+        }
+
+        val intervalMs = intervalHours.hours.inWholeMilliseconds
+        val lastRun = preferences.getLong(LAST_AUTO_UPDATE_KEY, 0L)
+        val isInitialScheduling = lastRun == 0L
+
+        val timeToNextExecution =
+            if (!isInitialScheduling) {
+                (intervalMs - (System.currentTimeMillis() - lastRun)).mod(intervalMs)
+            } else {
+                intervalMs
+            }
+
+        if (isInitialScheduling) {
+            preferences.edit().putLong(LAST_AUTO_UPDATE_KEY, System.currentTimeMillis()).apply()
+        } else if (System.currentTimeMillis() - lastRun >= intervalMs) {
+            triggerAutoUpdateTask()
+        }
+
+        currentAutoUpdateTaskId = HAScheduler.schedule(::triggerAutoUpdateTask, intervalMs, timeToNextExecution, "extension-auto-update")
+    }
+
+    private fun triggerAutoUpdateTask() {
+        autoUpdateScope.launch {
+            try {
+                autoUpdateExtensions()
+                preferences.edit().putLong(LAST_AUTO_UPDATE_KEY, System.currentTimeMillis()).apply()
+            } catch (e: Exception) {
+                logger.error(e) { "Automated extension update failed" }
+            }
+        }
+    }
+
+    internal fun getUpdatableInstalledExtensionPkgNames(): List<String> =
+        transaction {
+            ExtensionTable
+                .selectAll()
+                .where {
+                    (ExtensionTable.isInstalled eq true) and
+                        (ExtensionTable.hasUpdate eq true) and
+                        (ExtensionTable.isObsolete eq false) and
+                        (ExtensionTable.name neq LocalSource.EXTENSION_NAME)
+                }.map { it[ExtensionTable.pkgName] }
+        }
+
+    suspend fun autoUpdateExtensions(
+        fetcher: suspend () -> Unit = ::fetchExtensions,
+        updatableProvider: () -> List<String> = ::getUpdatableInstalledExtensionPkgNames,
+        updater: suspend (String) -> String = Extension::updateExtension,
+    ): Int {
+        if (!autoUpdateMutex.tryLock()) {
+            logger.debug { "Automated extension update is already running, skipping" }
+            return 0
+        }
+
+        try {
+            fetcher()
+            val pkgNames = updatableProvider()
+            if (pkgNames.isEmpty()) {
+                logger.debug { "No extension updates available" }
+                return 0
+            }
+
+            logger.info { "Auto-updating ${pkgNames.size} extension(s): $pkgNames" }
+            var updatedCount = 0
+            pkgNames.forEach { pkgName ->
+                try {
+                    updater(pkgName)
+                    updatedCount++
+                } catch (e: Exception) {
+                    logger.error(e) { "Failed to auto-update extension: $pkgName" }
+                }
+            }
+            logger.info { "Auto-updated $updatedCount/${pkgNames.size} extension(s)" }
+            return updatedCount
+        } finally {
+            autoUpdateMutex.unlock()
+        }
+    }
 
     suspend fun fetchExtensions() {
         val allExtensions = mutableListOf<ExtensionInfo>()

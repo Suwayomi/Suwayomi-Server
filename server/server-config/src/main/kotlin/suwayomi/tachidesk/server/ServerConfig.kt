@@ -333,6 +333,15 @@ class ServerConfig(
                 "Library update/downloads are grouped by source and all manga of a source are updated/downloaded synchronously",
     )
 
+    val autoUpdateExtensionsInterval: MutableStateFlow<Double> by DisableableDoubleSetting(
+        protoNumber = 101,
+        group = SettingGroup.EXTENSION,
+        privacySafe = true,
+        defaultValue = 0.0,
+        min = 1.0,
+        description = "Time in hours between automatic extension updates (0 to disable)",
+    )
+
     @Deprecated("Now per-user")
     val excludeUnreadChapters: MutableStateFlow<Boolean> by MigratedConfigValue(
         protoNumber = 24,
