@@ -78,6 +78,7 @@ These clients are built-in options, and the server can keep them automatically u
 - [Suwayomi-Tsumiru](https://github.com/Suwayomi/Suwayomi-Tsumiru): Web app, PWA; Android, iOS and desktop apps (Windows, Linux, macOS)
 
 ##### Other clients (potentially inactive or abandoned)
+- [Kuchie](https://github.com/kuchie-app/Kuchie): iOS app; works on its own or with a running server, with two-way sync of library, reading progress and bookmarks; offline chapter downloads
 - [Suwayomi-Bunko](https://github.com/Suwayomi/Suwayomi-Bunko): Android app; native Jetpack Compose GraphQL client with offline chapter downloads; requires access to a running server
 - [Kaori](https://github.com/riyaniii/Kaori): A comic reader for GNOME, with a beautiful libadwaita UI, and natural touchpad gestures.
 - [Tachidesk-VaadinUI](https://github.com/Suwayomi/Tachidesk-VaadinUI): Desktop app (windows, linux, mac); UI in the browser, manages its own suwayomi server instance
