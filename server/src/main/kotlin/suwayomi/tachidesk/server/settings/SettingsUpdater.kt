@@ -6,7 +6,7 @@ import suwayomi.tachidesk.graphql.types.Settings
 import suwayomi.tachidesk.server.ServerConfig
 import suwayomi.tachidesk.server.serverConfig
 import kotlin.reflect.KProperty1
-import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.declaredMemberProperties
 
 object SettingsUpdater {
     private val logger = KotlinLogging.logger { }
@@ -19,7 +19,7 @@ object SettingsUpdater {
             @Suppress("UNCHECKED_CAST")
             val property =
                 serverConfig::class
-                    .memberProperties
+                    .declaredMemberProperties
                     .find { it.name == name } as? KProperty1<ServerConfig, MutableStateFlow<*>>
 
             if (property != null) {

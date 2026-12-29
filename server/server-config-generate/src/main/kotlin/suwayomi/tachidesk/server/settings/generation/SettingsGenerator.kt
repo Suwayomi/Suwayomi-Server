@@ -8,7 +8,7 @@ import suwayomi.tachidesk.server.settings.UserSettingsRegistry
 import suwayomi.tachidesk.server.util.ConfigTypeRegistration
 import java.io.File
 import kotlin.reflect.KProperty1
-import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.declaredMemberProperties
 
 /**
  * Utility to generate settings files from ServerConfig and SettingsRegistry
@@ -39,7 +39,7 @@ object SettingsGenerator {
 
             val tempConfig = ServerConfig { mockConfig.getConfig("server") }
             // Access all properties to trigger delegate registrations
-            tempConfig::class.memberProperties.forEach { prop ->
+            tempConfig::class.declaredMemberProperties.forEach { prop ->
                 try {
                     @Suppress("UNCHECKED_CAST")
                     (prop as KProperty1<ServerConfig, Any?>).get(tempConfig)

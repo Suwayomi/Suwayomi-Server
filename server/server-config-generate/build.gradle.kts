@@ -24,6 +24,7 @@ dependencies {
     implementation(libs.serialization.protobuf)
     
     // Depend on server-config module for access to ServerConfig and SettingsRegistry
+    implementation(projects.androidCompat.config)
     implementation(projects.server.serverConfig)
 }
 
