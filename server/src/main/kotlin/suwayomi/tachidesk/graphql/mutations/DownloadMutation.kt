@@ -417,4 +417,33 @@ class DownloadMutation {
             )
         }
     }
+
+    data class RecheckDownloadedChaptersInput(
+        val clientMutationId: String? = null,
+        val mangaId: Int? = null,
+    )
+
+    data class RecheckDownloadedChaptersPayload(
+        val clientMutationId: String?,
+        val checkedCount: Int,
+        val markedDownloadedCount: Int,
+        val markedNotDownloadedCount: Int,
+    )
+
+    @RequireAuth
+    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
+    fun recheckDownloadedChapters(
+        @GraphQLIgnore
+        userId: Int,
+        input: RecheckDownloadedChaptersInput,
+    ): CompletableFuture<RecheckDownloadedChaptersPayload?> =
+        future {
+            val result = DownloadManager.recheckDownloadedChapters(userId, input.mangaId)
+            RecheckDownloadedChaptersPayload(
+                clientMutationId = input.clientMutationId,
+                checkedCount = result.checkedCount,
+                markedDownloadedCount = result.markedDownloadedCount,
+                markedNotDownloadedCount = result.markedNotDownloadedCount,
+            )
+        }
 }
