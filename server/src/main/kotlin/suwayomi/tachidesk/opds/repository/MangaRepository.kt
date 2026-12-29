@@ -24,18 +24,22 @@ import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
+import suwayomi.tachidesk.manga.impl.Source
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
+import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.dataclass.toGenreList
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.MangaStatus
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.opds.dto.OpdsLibraryFeedResult
 import suwayomi.tachidesk.opds.dto.OpdsMangaAcqEntry
 import suwayomi.tachidesk.opds.dto.OpdsMangaDetails
@@ -154,6 +158,7 @@ object MangaRepository {
         pageNum: Int,
         sort: String?,
         filter: String?,
+        canViewPrivate: Boolean = false,
     ): OpdsLibraryFeedResult =
         transaction {
             // Base query with necessary joins for filtering
@@ -207,7 +212,7 @@ object MangaRepository {
             val specificFilterName =
                 when (criteria.primaryFilter) {
                     PrimaryFilterType.SOURCE -> {
-                        criteria.sourceId?.let {
+                        criteria.sourceId?.takeIf { Source.isVisible(userId, canViewPrivate, it) }?.let {
                             SourceTable
                                 .select(SourceTable.name, SourceTable.lang)
                                 .where { SourceTable.id eq it }
@@ -277,14 +282,22 @@ object MangaRepository {
         pageNum: Int,
         sort: String,
         includeNsfw: Boolean,
+        canViewPrivate: Boolean = false,
     ): Pair<List<OpdsMangaAcqEntry>, Boolean> {
         // block fetching NSFW sources for users without the NSFW permission
         if (!includeNsfw) {
             val isSourceNsfw =
                 transaction {
-                    SourceTable
-                        .select(SourceTable.contentWarning)
-                        .where { SourceTable.id eq sourceId }
+                    val nsfwQuery =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .innerJoin(SourceTable)
+                            .select(SourceTable.contentWarning)
+                            .where { SourceTable.id eq sourceId }
+                    if (!canViewPrivate) {
+                        nsfwQuery.andWhere { ExtensionTable.isVisibleToUser() }
+                    }
+                    nsfwQuery
                         .firstOrNull()
                         ?.let { it[SourceTable.contentWarning] >= ContentWarning.MIXED.ordinal }
                         ?: false
@@ -295,7 +308,7 @@ object MangaRepository {
             }
         }
 
-        val source = GetSource.getSourceOrStub(sourceId)
+        val source = if (Source.isVisible(userId, canViewPrivate, sourceId)) GetSource.getSourceOrStub(sourceId) else StubSource(sourceId)
         val mangasPage: MangasPage =
             if (sort == "latest" && source.supportsLatest) {
                 source.getLatestUpdates(pageNum)

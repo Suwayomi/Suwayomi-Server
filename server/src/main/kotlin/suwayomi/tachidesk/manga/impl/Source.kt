@@ -19,8 +19,11 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.innerJoin
+import org.jetbrains.exposed.v1.core.not
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.batchInsert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
@@ -34,6 +37,8 @@ import suwayomi.tachidesk.manga.model.dataclass.SourceDataClass
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.SourceMetaTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import uy.kohesive.injekt.injectLazy
 import xyz.nulldev.androidcompat.androidimpl.CustomContext
 
@@ -131,7 +136,25 @@ object Source {
 
     private val jsonMapper: JsonMapper by injectLazy()
 
+    fun isVisible(
+        userId: Int,
+        canViewPrivate: Boolean,
+        sourceId: Long,
+    ): Boolean {
+        if (canViewPrivate) return true
+        return transaction {
+            ExtensionTable
+                .getWithUserData(userId)
+                .innerJoin(SourceTable)
+                .select(SourceTable.id)
+                .where { (SourceTable.id eq sourceId) and not(ExtensionTable.isVisibleToUser()) }
+                .empty()
+        }
+    }
+
     fun setSourcePreference(
+        userId: Int,
+        canViewPrivate: Boolean,
         sourceId: Long,
         position: Int,
         value: String,
@@ -144,7 +167,7 @@ object Source {
             }
         },
     ) {
-        val screen = preferenceScreenMap[sourceId]!!
+        val screen = preferenceScreenMap[sourceId]?.takeIf { isVisible(userId, canViewPrivate, sourceId) }!!
         val pref = screen.preferences[position]
 
         if (!pref.isEnabled) {

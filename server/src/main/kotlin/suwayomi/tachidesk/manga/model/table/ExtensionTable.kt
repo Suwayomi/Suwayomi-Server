@@ -34,6 +34,7 @@ object ExtensionTable : IntIdTable() {
     val isInstalled = bool("is_installed").default(false)
     val hasUpdate = bool("has_update").default(false)
     val isObsolete = bool("is_obsolete").default(false)
+    val isPrivate = bool("is_private").default(false)
 
     val classFQName = varchar("class_name", 1024).default("") // fully qualified name
 }

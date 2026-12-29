@@ -8,6 +8,8 @@ import io.javalin.http.UploadedFile
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.directives.RequireAuth
@@ -18,9 +20,13 @@ import suwayomi.tachidesk.manga.impl.extension.Extension
 import suwayomi.tachidesk.manga.impl.extension.ExtensionsList
 import suwayomi.tachidesk.manga.model.table.ExtensionStoreTable
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.hasStoreListing
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.server.user.UserPermission
+import suwayomi.tachidesk.server.user.UserRole
 import suwayomi.tachidesk.server.user.hasPermission
 import java.util.concurrent.CompletableFuture
 
@@ -29,6 +35,7 @@ class ExtensionMutation {
         val install: Boolean? = null,
         val update: Boolean? = null,
         val uninstall: Boolean? = null,
+        val installPrivately: Boolean? = null,
     )
 
     data class UpdateExtensionPayload(
@@ -56,13 +63,21 @@ class ExtensionMutation {
     private suspend fun updateExtensions(
         ids: List<String>,
         patch: UpdateExtensionPatch,
+        userId: Int,
+        isAdmin: Boolean,
+        canViewPrivate: Boolean,
     ) {
         val extensions =
             transaction {
-                ExtensionTable
-                    .selectAll()
-                    .where { ExtensionTable.pkgName inList ids }
-                    .map { ExtensionType(it) }
+                val query =
+                    ExtensionTable
+                        .getWithUserData(userId)
+                        .selectAll()
+                        .where { ExtensionTable.pkgName inList ids }
+                if (!canViewPrivate) {
+                    query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                }
+                query.map { ExtensionType(it, canViewPrivate) }
             }
 
         if (patch.update == true) {
@@ -72,14 +87,14 @@ class ExtensionMutation {
         }
 
         if (patch.install == true) {
-            extensions.filterNot { it.isInstalled }.forEach {
-                Extension.installExtension(it.pkgName)
+            extensions.forEach {
+                Extension.installExtension(it.pkgName, userId, patch.installPrivately == true)
             }
         }
 
         if (patch.uninstall == true) {
             extensions.filter { it.isInstalled }.forEach {
-                Extension.uninstallExtension(it.pkgName)
+                Extension.uninstallExtension(it.pkgName, userId, isAdmin)
             }
         }
     }
@@ -101,6 +116,10 @@ class ExtensionMutation {
     fun updateExtension(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
+        @GraphQLIgnore
+        role: List<UserRole>,
         input: UpdateExtensionInput,
     ): CompletableFuture<UpdateExtensionPayload?> {
         val (clientMutationId, id, patch) = input
@@ -108,15 +127,20 @@ class ExtensionMutation {
         checkUpdatePermissions(permissions, patch)
 
         return future {
-            updateExtensions(listOf(id), patch)
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
+            updateExtensions(listOf(id), patch, userId, UserRole.ADMIN in role, canViewPrivate)
 
             val extension =
                 transaction {
-                    ExtensionTable
-                        .selectAll()
-                        .where { ExtensionTable.pkgName eq id }
-                        .firstOrNull()
-                        ?.let { ExtensionType(it) }
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .selectAll()
+                            .where { ExtensionTable.pkgName eq id }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                    }
+                    query.firstOrNull()?.let { ExtensionType(it, canViewPrivate) }
                 }
 
             UpdateExtensionPayload(
@@ -130,6 +154,10 @@ class ExtensionMutation {
     fun updateExtensions(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
+        @GraphQLIgnore
+        role: List<UserRole>,
         input: UpdateExtensionsInput,
     ): CompletableFuture<UpdateExtensionsPayload?> {
         val (clientMutationId, ids, patch) = input
@@ -137,14 +165,20 @@ class ExtensionMutation {
         checkUpdatePermissions(permissions, patch)
 
         return future {
-            updateExtensions(ids, patch)
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
+            updateExtensions(ids, patch, userId, UserRole.ADMIN in role, canViewPrivate)
 
             val extensions =
                 transaction {
-                    ExtensionTable
-                        .selectAll()
-                        .where { ExtensionTable.pkgName inList ids }
-                        .map { ExtensionType(it) }
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .selectAll()
+                            .where { ExtensionTable.pkgName inList ids }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                    }
+                    query.map { ExtensionType(it, canViewPrivate) }
                 }
 
             UpdateExtensionsPayload(
@@ -168,17 +202,21 @@ class ExtensionMutation {
     fun fetchExtensions(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
         input: FetchExtensionsInput,
     ): CompletableFuture<FetchExtensionsPayload?> {
         val (clientMutationId) = input
 
         return future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             ExtensionsList.fetchExtensions()
 
             val extensions =
                 transaction {
                     val query =
                         ExtensionTable
+                            .getWithUserData(userId)
                             .selectAll()
                             .where { ExtensionTable.name neq LocalSource.EXTENSION_NAME }
 
@@ -187,7 +225,11 @@ class ExtensionMutation {
                     //     query.andWhere { ExtensionTable.contentWarning less ContentWarning.MIXED.ordinal }
                     // }
 
-                    query.map { ExtensionType(it) }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                    }
+
+                    query.map { ExtensionType(it, canViewPrivate) }
                 }
 
             val extensionStores =
@@ -208,6 +250,7 @@ class ExtensionMutation {
     data class InstallExternalExtensionInput(
         val clientMutationId: String? = null,
         val extensionFile: UploadedFile,
+        val installPrivately: Boolean? = null,
     )
 
     data class InstallExternalExtensionPayload(
@@ -217,18 +260,39 @@ class ExtensionMutation {
 
     @RequireAuth
     @RequirePermissions(UserPermission.INSTALL_EXTERNAL_EXTENSIONS)
-    fun installExternalExtension(input: InstallExternalExtensionInput): CompletableFuture<InstallExternalExtensionPayload?> {
-        val (clientMutationId, extensionFile) = input
+    fun installExternalExtension(
+        @GraphQLIgnore
+        permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
+        input: InstallExternalExtensionInput,
+    ): CompletableFuture<InstallExternalExtensionPayload?> {
+        val (clientMutationId, extensionFile, installPrivately) = input
 
         return future {
-            val pkgName = Extension.installExternalExtension(extensionFile.content(), extensionFile.filename())
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
+            val pkgName =
+                Extension.installExternalExtension(
+                    extensionFile.content(),
+                    extensionFile.filename(),
+                    userId,
+                    installPrivately == true,
+                    canViewPrivate,
+                )
 
             val dbExtension =
-                transaction { ExtensionTable.selectAll().where { ExtensionTable.pkgName eq pkgName }.first() }
+                transaction {
+                    ExtensionTable
+                        .getWithUserData(userId)
+                        .selectAll()
+                        .where { ExtensionTable.pkgName eq pkgName }
+                        .first()
+                        .let { ExtensionType(it, canViewPrivate) }
+                }
 
             InstallExternalExtensionPayload(
                 clientMutationId,
-                extension = ExtensionType(dbExtension),
+                extension = dbExtension,
             )
         }
     }

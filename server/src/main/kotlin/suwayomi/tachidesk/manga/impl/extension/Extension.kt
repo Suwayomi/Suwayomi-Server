@@ -22,19 +22,24 @@ import net.dongliu.apk.parser.bean.Icon
 import okhttp3.CacheControl
 import org.apache.commons.compress.archivers.zip.ZipFile
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
+import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.util.AndroidManifestParser
 import suwayomi.tachidesk.manga.impl.util.PackageTools
 import suwayomi.tachidesk.manga.impl.util.PackageTools.EXTENSION_FEATURE
@@ -54,8 +59,12 @@ import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.clearCachedImage
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.getImageResponse
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse.saveImage
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.ExtensionUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.manga.model.table.StubSourceTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.hasStoreListing
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.database.dbSuspendTransaction
 import suwayomi.tachidesk.server.database.dbTransaction
@@ -103,9 +112,14 @@ object Extension {
 
     suspend fun installExtension(
         pkgName: String,
+        userId: Int? = null,
+        installPrivately: Boolean = false,
         isUpdate: Boolean = false,
     ): String {
         logger.debug { "Installing $pkgName" }
+        if (!isUpdate && reuseInstalledExtension(pkgName, userId, installPrivately)) {
+            return pkgName
+        }
         val extension =
             transaction {
                 ExtensionTable
@@ -118,7 +132,11 @@ object Extension {
 
         return when {
             jarUrl != null -> {
-                installExtension(isUpdate = isUpdate) {
+                installExtension(
+                    isUpdate = isUpdate,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                ) {
                     val jar = fetchExtensionFile(jarUrl)
                     val manifest = extractAndParseAndroidManifest(jar)
                     ExtensionPackage.Jar(jar, manifest)
@@ -126,7 +144,11 @@ object Extension {
             }
 
             apkUrl != null -> {
-                installExtension(isUpdate = isUpdate) {
+                installExtension(
+                    isUpdate = isUpdate,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                ) {
                     val apk = fetchExtensionFile(apkUrl)
                     val packageInfo = getPackageInfo(apk)
                     ExtensionPackage.Apk(apk, packageInfo)
@@ -138,6 +160,47 @@ object Extension {
             }
         }
     }
+
+    private fun addHold(
+        extensionId: Int,
+        userId: Int,
+    ) {
+        val holds =
+            ExtensionUserTable
+                .selectAll()
+                .where { (ExtensionUserTable.extension eq extensionId) and (ExtensionUserTable.user eq userId) }
+                .count() > 0
+        if (!holds) {
+            ExtensionUserTable.insert {
+                it[ExtensionUserTable.extension] = EntityID(extensionId, ExtensionTable)
+                it[ExtensionUserTable.user] = EntityID(userId, UserAccountTable)
+            }
+        }
+    }
+
+    private fun reuseInstalledExtension(
+        pkgName: String,
+        userId: Int?,
+        installPrivately: Boolean,
+    ): Boolean =
+        transaction {
+            val record =
+                ExtensionTable
+                    .selectAll()
+                    .where { ExtensionTable.pkgName eq pkgName }
+                    .firstOrNull() ?: return@transaction false
+            if (!record[ExtensionTable.isInstalled]) return@transaction false
+            if (installPrivately) {
+                if (userId != null) {
+                    addHold(record[ExtensionTable.id].value, userId)
+                }
+            } else {
+                ExtensionTable.update({ ExtensionTable.pkgName eq pkgName }) {
+                    it[isPrivate] = false
+                }
+            }
+            true
+        }
 
     private fun copyToExtensionsRoot(
         inputStream: InputStream,
@@ -162,10 +225,18 @@ object Extension {
     suspend fun installExternalExtension(
         inputStream: InputStream,
         extensionName: String,
+        userId: Int? = null,
+        installPrivately: Boolean = false,
+        canViewPrivate: Boolean = false,
     ): String =
         when {
             extensionName.endsWith(".jar") -> {
-                installExtension(isExternal = true) {
+                installExtension(
+                    isExternal = true,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                    canViewPrivate = canViewPrivate,
+                ) {
                     val jar = copyToExtensionsRoot(inputStream, extensionName)
                     val manifest = extractAndParseAndroidManifest(jar)
                     ExtensionPackage.Jar(jar, manifest)
@@ -173,7 +244,12 @@ object Extension {
             }
 
             extensionName.endsWith(".apk") -> {
-                installExtension(isExternal = true) {
+                installExtension(
+                    isExternal = true,
+                    userId = userId,
+                    installPrivately = installPrivately,
+                    canViewPrivate = canViewPrivate,
+                ) {
                     val apk = copyToExtensionsRoot(inputStream, extensionName)
                     val packageInfo = getPackageInfo(apk)
                     ExtensionPackage.Apk(apk, packageInfo)
@@ -371,6 +447,9 @@ object Extension {
     suspend fun installExtension(
         isExternal: Boolean = false,
         isUpdate: Boolean = false,
+        userId: Int? = null,
+        installPrivately: Boolean = false,
+        canViewPrivate: Boolean = false,
         fetchPackage: suspend () -> ExtensionPackage,
     ): String {
         val extPackage = fetchPackage()
@@ -383,17 +462,21 @@ object Extension {
                     .select(
                         ExtensionTable.isInstalled,
                         ExtensionTable.versionCode,
+                        ExtensionTable.isPrivate,
                     ).where { ExtensionTable.pkgName eq pkgName }
                     .firstOrNull()
             }
 
         val isInstalled = extension?.get(ExtensionTable.isInstalled) ?: isUpdate
+        val existingIsPrivate = extension?.get(ExtensionTable.isPrivate)
         val isExternalUpdate = isExternal && metadata.versionCode > (extension?.get(ExtensionTable.versionCode) ?: -1)
 
-        if (isInstalled && !isExternalUpdate && !isUpdate) {
-            extPackage.file.deleteExisting()
-            throw Exception("Extension \"$pkgName (v${metadata.versionName})\" already installed")
-        }
+        val targetPrivate =
+            when {
+                isUpdate -> existingIsPrivate ?: installPrivately
+                isInstalled && isExternalUpdate -> (existingIsPrivate ?: false) && installPrivately
+                else -> installPrivately
+            }
 
         if (!metadata.reqFeatures.contains(EXTENSION_FEATURE)) {
             extPackage.file.deleteExisting()
@@ -407,6 +490,35 @@ object Extension {
                 "Lib version is $libVersion, while only versions " +
                     "$LIB_VERSION_MIN to $LIB_VERSION_MAX are allowed",
             )
+        }
+
+        if (extension != null && isInstalled && userId != null) {
+            val visible =
+                transaction {
+                    val query =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .select(ExtensionTable.id)
+                            .where { ExtensionTable.pkgName eq pkgName }
+                    if (!canViewPrivate) {
+                        query.andWhere { ExtensionTable.isVisibleToUser() or ExtensionTable.hasStoreListing() }
+                    }
+                    query.count() > 0
+                }
+            if (!visible) {
+                extPackage.file.deleteExisting()
+                throw Exception("Extension \"$pkgName (v${metadata.versionName})\" already installed")
+            }
+        }
+
+        if (isExternal && isInstalled && !isExternalUpdate && !isUpdate) {
+            extPackage.file.deleteExisting()
+            throw Exception("Extension \"$pkgName (v${metadata.versionName})\" already installed")
+        }
+
+        if (!isUpdate && !isExternalUpdate && reuseInstalledExtension(pkgName, userId, installPrivately)) {
+            extPackage.file.deleteExisting()
+            return pkgName
         }
 
         var contentWarning =
@@ -484,7 +596,18 @@ object Extension {
                         versionName = metadata.versionName,
                         versionCode = metadata.versionCode,
                         contentWarning = contentWarning,
+                        isPrivate = targetPrivate,
                     )
+
+                    if (!isUpdate && installPrivately && userId != null) {
+                        val extensionId =
+                            ExtensionTable
+                                .select(ExtensionTable.id)
+                                .where { ExtensionTable.pkgName eq pkgName }
+                                .first()[ExtensionTable.id]
+                                .value
+                        addHold(extensionId, userId)
+                    }
 
                     val removeOldJarFile = oldJarFile != null && oldJarFile.exists() && !jarFile.isSameFileAs(oldJarFile)
                     if (removeOldJarFile) {
@@ -515,6 +638,7 @@ object Extension {
         versionName: String,
         versionCode: Int,
         contentWarning: Int,
+        isPrivate: Boolean,
     ) {
         // collect sources from the extension
         val httpSources: List<Source> =
@@ -544,6 +668,7 @@ object Extension {
                 it[this.contentWarning] = contentWarning
                 it[this.isInstalled] = true
                 it[this.hasUpdate] = false
+                it[this.isPrivate] = isPrivate
                 it[this.classFQName] = className
             }
 
@@ -742,30 +867,72 @@ object Extension {
         preferences.edit().putStringSet(FILES_TO_DELETE, filesToDeleteOnStartup).apply()
     }
 
-    fun uninstallExtension(pkgName: String) {
+    private fun removeInstalledExtension(
+        extensionRecord: ResultRow,
+        extensionId: Int,
+        pkgName: String,
+    ) {
+        val sources = SourceTable.selectAll().where { SourceTable.extension eq extensionId }.map { it[SourceTable.id].value }
+
+        SourceTable.deleteWhere { SourceTable.extension eq extensionId }
+
+        if (extensionRecord[ExtensionTable.isObsolete] || extensionRecord[ExtensionTable.apkUrl] == null) {
+            ExtensionTable.deleteWhere { ExtensionTable.pkgName eq pkgName }
+        } else {
+            ExtensionTable.update({ ExtensionTable.pkgName eq pkgName }) {
+                it[isInstalled] = false
+                it[hasUpdate] = false
+                it[isPrivate] = false
+                it[apkName] = null
+            }
+        }
+
+        unload(extensionRecord, sources)
+
+        tryToDeleteFile(getJarPath(extensionRecord))
+    }
+
+    fun uninstallExtension(
+        pkgName: String,
+        userId: Int? = null,
+        isAdmin: Boolean = false,
+    ) {
         logger.debug { "Uninstalling $pkgName" }
 
         transaction {
             val extensionRecord = ExtensionTable.selectAll().where { ExtensionTable.pkgName eq pkgName }.first()
             val extensionId = extensionRecord[ExtensionTable.id].value
 
-            val sources = SourceTable.selectAll().where { SourceTable.extension eq extensionId }.map { it[SourceTable.id].value }
-
-            SourceTable.deleteWhere { SourceTable.extension eq extensionId }
-
-            if (extensionRecord[ExtensionTable.isObsolete] || extensionRecord[ExtensionTable.apkUrl] == null) {
-                ExtensionTable.deleteWhere { ExtensionTable.pkgName eq pkgName }
-            } else {
-                ExtensionTable.update({ ExtensionTable.pkgName eq pkgName }) {
-                    it[isInstalled] = false
-                    it[hasUpdate] = false
-                    it[apkName] = null
+            if (userId != null && !isAdmin) {
+                ExtensionUserTable.deleteWhere { (ExtensionUserTable.extension eq extensionId) and (ExtensionUserTable.user eq userId) }
+                if (!extensionRecord[ExtensionTable.isPrivate]) {
+                    ExtensionTable.update({ ExtensionTable.pkgName eq pkgName }) {
+                        it[isPrivate] = true
+                    }
                 }
+                val holds =
+                    ExtensionUserTable.selectAll().where { ExtensionUserTable.extension eq extensionId }.count()
+                if (holds > 0) return@transaction
+            } else {
+                ExtensionUserTable.deleteWhere { ExtensionUserTable.extension eq extensionId }
             }
 
-            unload(extensionRecord, sources)
+            removeInstalledExtension(extensionRecord, extensionId, pkgName)
+        }
+    }
 
-            tryToDeleteFile(getJarPath(extensionRecord))
+    fun uninstallIfOrphaned(pkgName: String) {
+        transaction {
+            val extensionRecord =
+                ExtensionTable.selectAll().where { ExtensionTable.pkgName eq pkgName }.firstOrNull()
+                    ?: return@transaction
+            val extensionId = extensionRecord[ExtensionTable.id].value
+            if (extensionRecord[ExtensionTable.isInstalled] &&
+                extensionRecord[ExtensionTable.isPrivate] &&
+                ExtensionUserTable.selectAll().where { ExtensionUserTable.extension eq extensionId }.count() == 0L
+            ) {
+                removeInstalledExtension(extensionRecord, extensionId, pkgName)
+            }
         }
     }
 
@@ -777,7 +944,7 @@ object Extension {
 
         logger.debug { "Updating $pkgName to ${targetExtension.versionName}" }
 
-        val result = installExtension(pkgName, true)
+        val result = installExtension(pkgName, isUpdate = true)
 
         ExtensionsList.updateMap.remove(pkgName)
 

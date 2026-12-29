@@ -123,7 +123,7 @@ class RolesForUserDataLoader : KotlinDataLoader<Int, List<UserRole>> {
                             ).map {
                                 it.key to it.value.filterNotNull()
                             }.toMap()
-                    ids.map { rolesByUserId[it] }
+                    ids.map { rolesByUserId[it].orEmpty() }
                 }
             }
         }

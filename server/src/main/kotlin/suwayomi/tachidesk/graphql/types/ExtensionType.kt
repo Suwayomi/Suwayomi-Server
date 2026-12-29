@@ -20,6 +20,7 @@ import suwayomi.tachidesk.graphql.server.primitives.PageInfo
 import suwayomi.tachidesk.manga.impl.extension.Extension
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.ExtensionUserTable
 import java.util.concurrent.CompletableFuture
 
 class ExtensionType(
@@ -48,11 +49,13 @@ class ExtensionType(
     val isInstalled: Boolean,
     val hasUpdate: Boolean,
     val isObsolete: Boolean,
+    val isPrivate: Boolean,
+    private val isPrivateOwner: Boolean,
 ) : Node {
-    constructor(row: ResultRow) : this(
+    constructor(row: ResultRow, canViewPrivate: Boolean) : this(
         storeIndexUrl = row[ExtensionTable.storeIndexUrl],
         repo = row[ExtensionTable.storeIndexUrl],
-        apkName = row[ExtensionTable.apkName].orEmpty(),
+        apkName = if (row.isMasked(canViewPrivate)) "" else row[ExtensionTable.apkName].orEmpty(),
         iconUrl = Extension.proxyExtensionIconUrl(row[ExtensionTable.pkgName]),
         name = row[ExtensionTable.name],
         pkgName = row[ExtensionTable.pkgName],
@@ -65,9 +68,11 @@ class ExtensionType(
         lang = row[ExtensionTable.lang],
         isNsfw = row[ExtensionTable.contentWarning] >= ContentWarning.MIXED.ordinal,
         contentWarning = ContentWarning.valueOf(row[ExtensionTable.contentWarning]),
-        isInstalled = row[ExtensionTable.isInstalled],
-        hasUpdate = row[ExtensionTable.hasUpdate],
+        isInstalled = if (row.isMasked(canViewPrivate)) false else row[ExtensionTable.isInstalled],
+        hasUpdate = if (row.isMasked(canViewPrivate)) false else row[ExtensionTable.hasUpdate],
         isObsolete = row[ExtensionTable.isObsolete],
+        isPrivate = if (row.isMasked(canViewPrivate)) false else row[ExtensionTable.isPrivate],
+        isPrivateOwner = row[ExtensionTable.isPrivate] && row.getOrNull(ExtensionUserTable.user) != null,
     )
 
     fun source(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<SourceNodeList> =
@@ -75,7 +80,12 @@ class ExtensionType(
 
     fun extensionStore(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<ExtensionStoreType?> =
         dataFetchingEnvironment.getValueFromDataLoader<String, ExtensionStoreType?>("ExtensionStoreDataLoader", storeIndexUrl.orEmpty())
+
+    fun user(): ExtensionUserType = ExtensionUserType(pkgName, isPrivateOwner)
 }
+
+private fun ResultRow.isMasked(canViewPrivate: Boolean): Boolean =
+    !canViewPrivate && this[ExtensionTable.isPrivate] && getOrNull(ExtensionUserTable.user) == null
 
 data class ExtensionNodeList(
     override val nodes: List<ExtensionType>,

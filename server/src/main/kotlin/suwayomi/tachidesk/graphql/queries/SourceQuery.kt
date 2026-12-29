@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -46,9 +47,13 @@ import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.SourceNodeList
 import suwayomi.tachidesk.graphql.types.SourceType
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
+import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
+import suwayomi.tachidesk.manga.model.table.isVisibleToUser
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.user.UserPermission
+import suwayomi.tachidesk.server.user.hasPermission
 import java.util.concurrent.CompletableFuture
 
 class SourceQuery {
@@ -154,6 +159,8 @@ class SourceQuery {
     fun sources(
         @GraphQLIgnore
         permissions: List<UserPermission>,
+        @GraphQLIgnore
+        userId: Int,
         dataFetchingEnvironment: DataFetchingEnvironment,
         condition: SourceCondition? = null,
         filter: SourceFilter? = null,
@@ -175,11 +182,19 @@ class SourceQuery {
         offset: Int? = null,
     ): CompletableFuture<SourceNodeList> =
         future {
+            val canViewPrivate = permissions.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
             val (queryResults, resultsAsType) =
                 suspendTransaction {
-                    val res = SourceTable.selectAll()
+                    val res =
+                        ExtensionTable
+                            .getWithUserData(userId)
+                            .innerJoin(SourceTable)
+                            .selectAll()
 
                     res.applyOps(null, condition, filter)
+                    if (!canViewPrivate) {
+                        res.andWhere { ExtensionTable.isVisibleToUser() }
+                    }
 
                     // hide NSFW sources from users without the NSFW permission
                     // if (!permissions.hasPermission(UserPermission.ACCESS_NSFW)) {

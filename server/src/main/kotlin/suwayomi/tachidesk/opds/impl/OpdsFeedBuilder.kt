@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.jetbrains.exposed.v1.core.SortOrder
 import suwayomi.tachidesk.i18n.MR
 import suwayomi.tachidesk.manga.impl.Manga
+import suwayomi.tachidesk.manga.impl.Source
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.opds.constants.OpdsConstants
@@ -185,8 +186,9 @@ object OpdsFeedBuilder {
         pageNum: Int,
         sort: String?,
         filter: String?,
+        canViewPrivate: Boolean = false,
     ): String {
-        val result = MangaRepository.getLibraryManga(userId, criteria, pageNum, sort, filter)
+        val result = MangaRepository.getLibraryManga(userId, criteria, pageNum, sort, filter, canViewPrivate)
 
         val feedTitle =
             when (criteria.primaryFilter) {
@@ -279,8 +281,9 @@ object OpdsFeedBuilder {
         locale: Locale,
         pageNum: Int,
         includeNsfw: Boolean,
+        canViewPrivate: Boolean,
     ): String {
-        val (sourceNavEntries, total) = NavigationRepository.getExploreSources(userId, pageNum, includeNsfw)
+        val (sourceNavEntries, total) = NavigationRepository.getExploreSources(userId, pageNum, includeNsfw, canViewPrivate)
         val builder =
             FeedBuilderInternal(
                 userId = userId,
@@ -384,9 +387,10 @@ object OpdsFeedBuilder {
         pageNum: Int,
         sort: String,
         includeNsfw: Boolean,
+        canViewPrivate: Boolean,
     ): String {
-        val (mangaEntries, hasNextPage) = MangaRepository.getMangaBySource(userId, sourceId, pageNum, sort, includeNsfw)
-        val sourceInfo = NavigationRepository.getSourceDetails(sourceId)
+        val (mangaEntries, hasNextPage) = MangaRepository.getMangaBySource(userId, sourceId, pageNum, sort, includeNsfw, canViewPrivate)
+        val sourceInfo = if (Source.isVisible(userId, canViewPrivate, sourceId)) NavigationRepository.getSourceDetails(sourceId) else null
         val sourceName = sourceInfo?.first ?: sourceId.toString()
         val titleRes =
             if (sort ==

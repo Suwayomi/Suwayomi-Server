@@ -41,6 +41,7 @@ object OpdsV1Controller {
         isSearch: Boolean,
         pageNum: Int,
     ) {
+        val canViewPrivate = ctx.getAttribute(Attribute.TachideskUser).hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
         ctx.future {
             future {
                 OpdsFeedBuilder.getLibraryFeed(
@@ -52,6 +53,7 @@ object OpdsV1Controller {
                     pageNum,
                     criteria.sort,
                     criteria.filter,
+                    canViewPrivate,
                 )
             }.thenApply { xml ->
                 ctx.contentType(OPDS_MIME).result(xml)
@@ -201,10 +203,11 @@ object OpdsV1Controller {
                 val user = ctx.getAttribute(Attribute.TachideskUser)
                 val userId = user.requireUserWithBasicFallback(ctx)
                 val includeNsfw = user.hasPermission(UserPermission.ACCESS_NSFW)
+                val canViewPrivate = user.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
                 val locale: Locale = LocalizationHelper.ctxToLocale(ctx, lang)
                 ctx.future {
                     future {
-                        OpdsFeedBuilder.getExploreSourcesFeed(userId, BASE_URL, locale, pageNumber ?: 1, includeNsfw)
+                        OpdsFeedBuilder.getExploreSourcesFeed(userId, BASE_URL, locale, pageNumber ?: 1, includeNsfw, canViewPrivate)
                     }.thenApply { xml ->
                         ctx.contentType(OPDS_MIME).result(xml)
                     }
@@ -394,6 +397,7 @@ object OpdsV1Controller {
                 val user = ctx.getAttribute(Attribute.TachideskUser)
                 val userId = user.requireUserWithBasicFallback(ctx)
                 // val includeNsfw = user.hasPermission(UserPermission.ACCESS_NSFW)
+                val canViewPrivate = user.hasPermission(UserPermission.VIEW_PRIVATE_EXTENSIONS)
                 val locale: Locale = LocalizationHelper.ctxToLocale(ctx, lang)
                 ctx.future {
                     future {
@@ -405,6 +409,7 @@ object OpdsV1Controller {
                             pageNumber ?: 1,
                             sort ?: "popular",
                             true, // includeNsfw,
+                            canViewPrivate,
                         )
                     }.thenApply { xml ->
                         ctx.contentType(OPDS_MIME).result(xml)
