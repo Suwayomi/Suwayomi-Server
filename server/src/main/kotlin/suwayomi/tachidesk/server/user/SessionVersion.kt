@@ -48,4 +48,8 @@ object SessionVersion {
         }
         cache.invalidate(userId)
     }
+
+    fun forget(userId: Int) {
+        cache.invalidate(userId)
+    }
 }

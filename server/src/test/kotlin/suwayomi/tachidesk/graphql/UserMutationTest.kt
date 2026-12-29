@@ -2,8 +2,11 @@ package suwayomi.tachidesk.graphql
 
 import com.expediagroup.graphql.server.types.GraphQLResponse
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteAll
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -17,6 +20,10 @@ import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.global.model.table.UserCodeTable
 import suwayomi.tachidesk.global.model.table.UserPermissionsTable
 import suwayomi.tachidesk.global.model.table.UserRolesTable
+import suwayomi.tachidesk.manga.model.table.ChapterTable
+import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.server.user.SessionVersion
 import suwayomi.tachidesk.server.user.UserCodePurpose
 import suwayomi.tachidesk.server.user.UserCodeService
@@ -24,6 +31,8 @@ import suwayomi.tachidesk.server.user.UserPermission
 import suwayomi.tachidesk.server.user.UserRole
 import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
+import suwayomi.tachidesk.test.createChapters
+import suwayomi.tachidesk.test.createLibraryManga
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,7 +94,7 @@ class UserMutationTest : GraphQLTest() {
         return code to expiresAt
     }
 
-    private fun createRegistrationCode(): Pair<String, Long> {
+    private fun createRegistrationCode(user: UserType = admin): Pair<String, Long> {
         val response =
             graphql(
                 """
@@ -97,6 +106,7 @@ class UserMutationTest : GraphQLTest() {
                 }
                 """.trimIndent(),
                 mapOf("input" to mapOf<String, Any?>()),
+                user = user,
             )
         response.assertNoErrors()
         val code = response.dataPath("createRegistrationCode", "code") as String
@@ -784,6 +794,157 @@ class UserMutationTest : GraphQLTest() {
             SessionVersion.bump(userId)
             assertEquals(6, SessionVersion.current(userId))
         }
+
+    @Test
+    fun deleteUserRemovesAccountAndKeepsSharedDownloads() =
+        runTest {
+            val target = createTestUser("leaver")
+            val keeper = createTestUser("keeper")
+
+            val mangaId = createLibraryManga("LeaverManga", target)
+            createChapters(mangaId, 2, read = false)
+            val chapterIds =
+                transaction {
+                    ChapterTable.selectAll().where { ChapterTable.manga eq mangaId }.map { it[ChapterTable.id].value }
+                }
+            val (sharedChapter, soloChapter) = chapterIds
+
+            transaction {
+                ChapterUserTable.batchInsert(chapterIds) {
+                    this[ChapterUserTable.chapter] = it
+                    this[ChapterUserTable.user] = target
+                    this[ChapterUserTable.isDownloadRequested] = true
+                    this[ChapterUserTable.isDownloaded] = true
+                }
+                ChapterUserTable.insert {
+                    it[ChapterUserTable.chapter] = sharedChapter
+                    it[ChapterUserTable.user] = keeper
+                    it[ChapterUserTable.isDownloadRequested] = true
+                    it[ChapterUserTable.isDownloaded] = true
+                }
+                ChapterTable.update({ ChapterTable.id inList chapterIds }) {
+                    it[ChapterTable.isDownloaded] = true
+                }
+            }
+
+            val tokens = Jwt.generateJwt(target)
+
+            val issuer = UserType.User(target, listOf(UserPermission.MANAGE_USERS))
+            val (code, _) = createRegistrationCode(issuer)
+
+            val response =
+                graphql(
+                    """
+                    mutation(${'$'}input: DeleteUserInput!) {
+                        deleteUser(input: ${'$'}input) {
+                            clientMutationId
+                        }
+                    }
+                    """.trimIndent(),
+                    mapOf("input" to mapOf("userId" to target)),
+                )
+            response.assertNoErrors()
+
+            transaction {
+                assertEquals(0L, UserAccountTable.selectAll().where { UserAccountTable.id eq target }.count())
+                assertEquals(0L, ChapterUserTable.selectAll().where { ChapterUserTable.user eq target }.count())
+                assertEquals(0L, MangaUserTable.selectAll().where { MangaUserTable.user eq target }.count())
+            }
+
+            assertTrue(Jwt.verifyJwt(tokens.accessToken) is UserType.Visitor)
+
+            transaction {
+                val keeperShared =
+                    ChapterUserTable
+                        .selectAll()
+                        .where { (ChapterUserTable.chapter eq sharedChapter) and (ChapterUserTable.user eq keeper) }
+                        .first()
+                assertTrue(keeperShared[ChapterUserTable.isDownloadRequested])
+                assertTrue(keeperShared[ChapterUserTable.isDownloaded])
+                assertEquals(
+                    true,
+                    ChapterTable.selectAll().where { ChapterTable.id eq sharedChapter }.first()[ChapterTable.isDownloaded],
+                )
+                assertEquals(
+                    false,
+                    ChapterTable.selectAll().where { ChapterTable.id eq soloChapter }.first()[ChapterTable.isDownloaded],
+                )
+            }
+
+            val codesResponse =
+                graphql(
+                    """
+                    query {
+                        userCodes {
+                            createdBy {
+                                username
+                                roles
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                )
+            codesResponse.assertNoErrors()
+            val entries = codesResponse.dataPath("userCodes") as List<Map<String, Any?>>
+            assertEquals(1, entries.size)
+            assertEquals("leaver", (entries.first()["createdBy"] as Map<String, Any?>)["username"])
+
+            redeemRegistrationCode(code, "freshuser", "freshpass").assertNoErrors()
+
+            transaction {
+                MangaTable.deleteWhere { MangaTable.id eq mangaId }
+            }
+        }
+
+    @Test
+    fun deleteUserIsRejectedForTheAdminUser() {
+        val response =
+            graphql(
+                """
+                mutation(${'$'}input: DeleteUserInput!) {
+                    deleteUser(input: ${'$'}input) {
+                        clientMutationId
+                    }
+                }
+                """.trimIndent(),
+                mapOf("input" to mapOf("userId" to 1)),
+            )
+
+        assertEquals(
+            true,
+            response.errors?.any { it.message.contains("The built-in admin user cannot be deleted") },
+            "Expected the admin guard error but got: $response",
+        )
+
+        val adminTarget = createTestUser("adminTarget")
+        transaction {
+            UserRolesTable.insert {
+                it[UserRolesTable.user] = adminTarget
+                it[UserRolesTable.role] = UserRole.ADMIN.name
+            }
+        }
+        val actor = createTestUser("nonAdminManager")
+        val forbidden =
+            graphql(
+                """
+                mutation(${'$'}input: DeleteUserInput!) {
+                    deleteUser(input: ${'$'}input) {
+                        clientMutationId
+                    }
+                }
+                """.trimIndent(),
+                mapOf("input" to mapOf("userId" to adminTarget)),
+                user = UserType.User(actor, listOf(UserPermission.MANAGE_USERS)),
+            )
+        assertEquals(
+            true,
+            forbidden.errors?.any { it.message.contains("Only ADMIN users can delete ADMIN accounts") },
+            "Expected the ADMIN delete guard error but got: $forbidden",
+        )
+        transaction {
+            assertEquals(1L, UserAccountTable.selectAll().where { UserAccountTable.id eq adminTarget }.count())
+        }
+    }
 
     @AfterEach
     internal fun tearDown() {
