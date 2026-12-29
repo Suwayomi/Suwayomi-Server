@@ -786,6 +786,90 @@ class ChapterTest : ApplicationTest() {
             }
         }
 
+    private fun sChapter(
+        url: String,
+        name: String,
+        uploadDate: Long,
+        scanlator: String? = null,
+    ) = SChapter.create().apply {
+        this.url = url
+        this.name = name
+        date_upload = uploadDate
+        this.scanlator = scanlator
+    }
+
+    private fun storedChapters(mangaId: Int) =
+        transaction {
+            ChapterTable
+                .selectAll()
+                .where { ChapterTable.manga eq mangaId }
+                .associateBy { it[ChapterTable.url] }
+        }
+
+    @Test
+    fun refreshWritesWhatTheSourceChanged() =
+        runTest {
+            val mangaId = createLibraryManga("SOURCE_CHANGES")
+            val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
+            Chapter.updateChapterListDatabase(
+                mangaEntry,
+                listOf(
+                    sChapter("4", "Chapter 4", 4000),
+                    sChapter("3", "Chapter 3", 3000),
+                    sChapter("2", "Chapter 2", 2000),
+                    sChapter("1", "Chapter 1", 1000),
+                ),
+                source,
+            )
+
+            Chapter.updateChapterListDatabase(
+                mangaEntry,
+                listOf(
+                    sChapter("4", "Chapter 4", 4500),
+                    sChapter("3", "Chapter 3", 3000, scanlator = "Team"),
+                    sChapter("2", "Chapter 2 - Fixed", 2000),
+                    sChapter("1", "Chapter 1", 1000),
+                ),
+                source,
+            )
+
+            val stored = storedChapters(mangaId)
+            assertEquals(4500L, stored.getValue("4")[ChapterTable.date_upload])
+            assertEquals("Team", stored.getValue("3")[ChapterTable.scanlator])
+            assertEquals("Chapter 2 - Fixed", stored.getValue("2")[ChapterTable.name])
+            assertEquals("Chapter 1", stored.getValue("1")[ChapterTable.name])
+            assertEquals(1000L, stored.getValue("1")[ChapterTable.date_upload])
+        }
+
+    @Test
+    fun refreshRenumbersTheChaptersAfterAnInsertedOne() =
+        runTest {
+            val mangaId = createLibraryManga("SOURCE_ORDER_SHIFT")
+            val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
+            Chapter.updateChapterListDatabase(
+                mangaEntry,
+                listOf(sChapter("3", "Chapter 3", 3000), sChapter("2", "Chapter 2", 2000), sChapter("1", "Chapter 1", 1000)),
+                source,
+            )
+
+            Chapter.updateChapterListDatabase(
+                mangaEntry,
+                listOf(
+                    sChapter("3", "Chapter 3", 3000),
+                    sChapter("2.5", "Chapter 2.5", 2500),
+                    sChapter("2", "Chapter 2", 2000),
+                    sChapter("1", "Chapter 1", 1000),
+                ),
+                source,
+            )
+
+            val stored = storedChapters(mangaId)
+            assertEquals(
+                listOf(1, 2, 3, 4),
+                listOf("1", "2", "2.5", "3").map { stored.getValue(it)[ChapterTable.sourceOrder] },
+            )
+        }
+
     private fun createChaptersForDownloadTest(
         mangaId: Int,
         urls: List<String>,

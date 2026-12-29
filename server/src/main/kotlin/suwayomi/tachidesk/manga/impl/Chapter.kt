@@ -362,14 +362,18 @@ object Chapter {
                 }
             }
 
-            if (chaptersToUpdate.isNotEmpty()) {
+            // A source hands back every chapter on each refresh: rewriting those it didn't change made most of a
+            // library update's writes
+            val chaptersInDbById = chaptersInDb.associateBy { it.id }
+            val changedChapters = chaptersToUpdate.filter { it.hasSourceChangesFrom(chaptersInDbById.getValue(it.id)) }
+            if (changedChapters.isNotEmpty()) {
                 val downloadInvalidatedChapterIds = mutableListOf<Int>()
                 BatchUpdateStatement(ChapterTable)
                     .apply {
-                        chaptersToUpdate.forEach {
+                        changedChapters.forEach {
                             addBatch(EntityID(it.id, ChapterTable))
 
-                            val currentChapter = chaptersInDb.find { dbChapter -> dbChapter.id == it.id }!!
+                            val currentChapter = chaptersInDbById.getValue(it.id)
 
                             this[ChapterTable.name] = it.name
                             this[ChapterTable.date_upload] = it.uploadDate

@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**GraphQL**) Skip the count and first/last lookups of paginated lists when `totalCount` and `pageInfo.hasNextPage`/`hasPreviousPage` aren't selected
 - (**GraphQL**) Write data loader ids into the SQL instead of binding them
 - (**Updates**) Index chapters by fetch time for the updates list
+- (**Updates**) Write only the chapters whose source data changed when refreshing a manga
 - (**WebView**) Start CEF the first time a webview needs it instead of at startup
 - (**WebView**) Stream frames as JPEG binary messages at up to 20 fps, sending only the latest frame and waiting for the client to receive the previous ones, instead of a PNG in JSON for every repaint
 - (**Downloads**) Build the CBZ of a folder download in a temporary file instead of in memory
