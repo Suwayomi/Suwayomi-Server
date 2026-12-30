@@ -8,6 +8,7 @@ import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.user.UserPermission
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import xyz.nulldev.androidcompat.webkit.CefCookieSync
 import java.net.CookieHandler
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.Path
@@ -30,6 +31,7 @@ class WebviewMutation {
     fun clearCookiesAndCache(input: ClearCookiesAndCacheInput? = null): ClearCookiesAndCachePayload {
         val cookieHandler = CookieHandler.getDefault() as java.net.CookieManager
         cookieHandler.cookieStore.removeAll()
+        CefCookieSync.deleteAllFromCef()
         Path(applicationDirs.cacheDir).deleteRecursively()
 
         return ClearCookiesAndCachePayload(

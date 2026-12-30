@@ -1,6 +1,5 @@
 package suwayomi.tachidesk.global.impl
 
-import eu.kanade.tachiyomi.network.NetworkHelper
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -14,8 +13,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import okhttp3.Cookie
-import okhttp3.HttpUrl
 import org.cef.CefClient
 import org.cef.CefSettings
 import org.cef.browser.CefBrowser
@@ -27,9 +24,7 @@ import org.cef.handler.CefLoadHandler
 import org.cef.handler.CefLoadHandlerAdapter
 import org.cef.handler.CefRenderHandlerAdapter
 import org.cef.input.CefTouchEvent
-import org.cef.network.CefCookie
-import org.cef.network.CefCookieManager
-import uy.kohesive.injekt.injectLazy
+import xyz.nulldev.androidcompat.webkit.CefCookieSync
 import xyz.nulldev.androidcompat.webkit.CefHelper
 import xyz.nulldev.androidcompat.webkit.dispose
 import xyz.nulldev.androidcompat.webkit.evaluateJavaScriptDecoded
@@ -47,7 +42,6 @@ import java.awt.image.DataBufferInt
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Date
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
@@ -70,30 +64,6 @@ class KcefWebView {
     private var height = 1000
     private var initialized = false
     private var initialUrl: String? = null
-
-    companion object {
-        private val networkHelper: NetworkHelper by injectLazy()
-
-        fun Cookie.toCefCookie(): CefCookie {
-            val cookie = this
-            return CefCookie(
-                cookie.name,
-                cookie.value,
-                if (cookie.hostOnly) {
-                    cookie.domain
-                } else {
-                    "." + cookie.domain
-                },
-                cookie.path,
-                cookie.secure,
-                cookie.httpOnly,
-                Date(),
-                null,
-                cookie.expiresAt < 253402300799999L, // okhttp3.internal.http.MAX_DATE
-                Date(cookie.expiresAt),
-            )
-        }
-    }
 
     @Serializable
     sealed class Event
@@ -190,7 +160,7 @@ class KcefWebView {
                     ),
                 )
             }
-            flush()
+            CefCookieSync.flushAllFromCefAsync()
         }
 
         override fun onStatusMessage(
@@ -213,7 +183,7 @@ class KcefWebView {
         ) {
             logger.trace { "Load event: ${frame.name} - ${frame.url}" }
             if (httpStatusCode > 0 && frame.isMain) handleLoad(frame.url, httpStatusCode)
-            flush()
+            CefCookieSync.flushAllFromCefAsync()
         }
 
         override fun onLoadError(
@@ -318,22 +288,7 @@ class KcefWebView {
             }
 
         logger.debug { "Start loading cookies" }
-        CefCookieManager.getGlobalManager().apply {
-            val cookies = networkHelper.cookieStore.getStoredCookies()
-            for (cookie in cookies) {
-                try {
-                    if (!setCookie(
-                            "https://" + cookie.domain,
-                            cookie.toCefCookie(),
-                        )
-                    ) {
-                        throw Exception()
-                    }
-                } catch (e: Exception) {
-                    logger.warn(e) { "Loading cookie ${cookie.name} failed" }
-                }
-            }
-        }
+        CefCookieSync.loadAllToCef()
 
         logger.debug { "Creating browser" }
         browser =
@@ -365,7 +320,7 @@ class KcefWebView {
 
     fun destroy() {
         frameScope.coroutineContext.cancelChildren()
-        flush()
+        CefCookieSync.flushAllFromCef(timeoutMs = 200L)
         browser.dispose()
         kcefClient.dispose()
     }
@@ -385,48 +340,6 @@ class KcefWebView {
         this.width = width
         this.height = height
         browser.wasResized(width, height)
-    }
-
-    private fun flush() {
-        logger.trace { "Start cookie flush" }
-        CefCookieManager.getGlobalManager().visitAllCookies { it, _, _, _ ->
-            try {
-                networkHelper.cookieStore.addAll(
-                    HttpUrl
-                        .Builder()
-                        .scheme("http")
-                        .host(it.domain.removePrefix("."))
-                        .build(),
-                    listOf(
-                        Cookie
-                            .Builder()
-                            .name(it.name)
-                            .value(it.value)
-                            .path(if (it.path.startsWith('/')) it.path else "/" + it.path)
-                            .domain(it.domain.removePrefix("."))
-                            .apply {
-                                if (it.hasExpires) {
-                                    expiresAt(it.expires.time)
-                                } else {
-                                    expiresAt(Long.MAX_VALUE)
-                                }
-                                if (it.httponly) {
-                                    httpOnly()
-                                }
-                                if (it.secure) {
-                                    secure()
-                                }
-                                if (!it.domain.startsWith('.')) {
-                                    hostOnlyDomain(it.domain.removePrefix("."))
-                                }
-                            }.build(),
-                    ),
-                )
-            } catch (e: Exception) {
-                logger.warn(e) { "Writing cookie ${it.name} failed" }
-            }
-            return@visitAllCookies true
-        }
     }
 
     private fun keyEvent(

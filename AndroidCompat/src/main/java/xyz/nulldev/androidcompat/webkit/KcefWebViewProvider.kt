@@ -105,7 +105,6 @@ import org.chromium.android_webview.ScriptHandler
 import org.chromium.android_webview.WebMessageListener
 import org.chromium.content_public.browser.MessagePayload
 import org.chromium.content_public.browser.MessagePayloadType
-import org.koin.mp.KoinPlatformTools
 import java.awt.Rectangle
 import java.io.BufferedWriter
 import java.io.File
@@ -161,9 +160,6 @@ class KcefWebViewProvider(
         const val PAGE_WORLD_NAME = ""
 
         private const val PRELOAD_PAGE = "about:blank#suwayomipreloadingpage"
-
-        private fun findHandler(): Lazy<InitBrowserHandler?> =
-            runCatching { KoinPlatformTools.defaultContext().get() }.getOrNull()?.let { it.inject<InitBrowserHandler>() } ?: lazy { null }
 
         // match rules: https://developer.android.com/reference/androidx/webkit/WebViewCompat#addWebMessageListener(android.webkit.WebView,java.lang.String,java.util.Set%3Cjava.lang.String%3E,androidx.webkit.WebViewCompat.WebMessageListener)
         private fun URL.matchesSchemeOnly(pattern: String) = "${this.protocol}://" == pattern
@@ -223,12 +219,7 @@ class KcefWebViewProvider(
             """
             }
 
-        private val initHandler by findHandler()
         private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    }
-
-    interface InitBrowserHandler {
-        fun init(provider: KcefWebViewProvider): Unit
     }
 
     enum class ScriptType {
@@ -815,7 +806,7 @@ class KcefWebViewProvider(
                     addMessageRouter(CefMessageRouter.create(messageConfig, WebMessageRouterHandler()))
                 }
             }
-        initHandler?.init(this)
+        CefCookieSync.loadAllToCef()
 
         browser =
             kcefClient!!

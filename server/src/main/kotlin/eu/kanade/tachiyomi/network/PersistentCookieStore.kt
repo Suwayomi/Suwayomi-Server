@@ -233,10 +233,10 @@ class PersistentCookieStore(
             path = it.path
             secure = it.secure
             maxAge =
-                if (it.persistent) {
+                if (!it.persistent || it.expiresAt >= 253402300799999L) {
                     -1
                 } else {
-                    (it.expiresAt.milliseconds - System.currentTimeMillis().milliseconds).inWholeSeconds
+                    (it.expiresAt.milliseconds - System.currentTimeMillis().milliseconds).inWholeSeconds.coerceAtLeast(0L)
                 }
 
             isHttpOnly = it.httpOnly

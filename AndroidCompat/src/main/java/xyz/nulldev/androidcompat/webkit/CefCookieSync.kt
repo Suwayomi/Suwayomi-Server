@@ -11,8 +11,9 @@ import java.util.Date
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-internal object CefCookieSync {
+object CefCookieSync {
     private const val TAG = "CefCookieSync"
+    private const val MAX_COOKIE_DATE = 253402300799999L // okhttp3.internal.http.MAX_DATE
 
     private fun isCefReady(): Boolean = CefHelper.cefApp.value.getOrNull() != null
 
@@ -23,38 +24,42 @@ internal object CefCookieSync {
         cookie: HttpCookie,
     ) {
         if (!isCefReady()) return
-        val normalizedUrl = normalizeUrl(url)
         runCatching {
             val manager = CefCookieManager.getGlobalManager() ?: return
-            if (cookie.maxAge == 0L || cookie.maxAge < -1L) {
-                manager.deleteCookies(normalizedUrl, cookie.name)
-                return
-            }
-            val uri = URI(normalizedUrl)
-            val domain = cookie.domain ?: uri.host ?: return
-            val hasExpires = cookie.maxAge > 0L
-            val expiresAt =
-                if (hasExpires) {
-                    Date(System.currentTimeMillis() + cookie.maxAge * 1000L)
-                } else {
-                    Date(Long.MAX_VALUE)
-                }
-            val cefCookie =
-                CefCookie(
-                    cookie.name,
-                    cookie.value,
-                    domain,
-                    cookie.path ?: "/",
-                    cookie.secure,
-                    cookie.isHttpOnly,
-                    Date(),
-                    null,
-                    hasExpires,
-                    expiresAt,
-                )
-            manager.setCookie(normalizedUrl, cefCookie)
+            setOrDeleteInCef(url, cookie, manager)
         }.onFailure {
             Log.w(TAG, "Failed to sync cookie ${cookie.name} to CEF", it)
+        }
+    }
+
+    private fun setOrDeleteInCef(
+        url: String,
+        cookie: HttpCookie,
+        manager: CefCookieManager,
+    ) {
+        val normalizedUrl = normalizeUrl(url)
+        if (cookie.maxAge == 0L || cookie.maxAge < -1L) {
+            manager.deleteCookies(normalizedUrl, cookie.name)
+            return
+        }
+        val cefCookie = cookie.toCefCookie(URI(normalizedUrl).host) ?: return
+        manager.setCookie(normalizedUrl, cefCookie)
+    }
+
+    fun loadAllToCef(cookieStore: CookieStore? = defaultCookieStore()) {
+        if (!isCefReady() || cookieStore == null) return
+        val manager =
+            runCatching { CefCookieManager.getGlobalManager() }
+                .onFailure { Log.w(TAG, "Failed to access CEF cookie manager", it) }
+                .getOrNull() ?: return
+        for (cookie in cookieStore.cookies) {
+            runCatching {
+                val host = cookie.domain?.removePrefix(".")
+                if (host.isNullOrBlank()) return@runCatching
+                setOrDeleteInCef("https://$host", cookie, manager)
+            }.onFailure {
+                Log.w(TAG, "Failed to load cookie ${cookie.name} into CEF", it)
+            }
         }
     }
 
@@ -147,6 +152,31 @@ internal object CefCookieSync {
         } else {
             "https://$url"
         }
+
+    internal fun HttpCookie.toCefCookie(fallbackHost: String?): CefCookie? {
+        val resolvedDomain = domain ?: fallbackHost ?: return null
+        val now = System.currentTimeMillis()
+        val hasExpires = maxAge > 0L
+        val expiresAt =
+            if (hasExpires) {
+                val maxRemainingSec = ((MAX_COOKIE_DATE - now) / 1000L).coerceAtLeast(0L)
+                Date(now + maxAge.coerceAtMost(maxRemainingSec) * 1000L)
+            } else {
+                Date(MAX_COOKIE_DATE)
+            }
+        return CefCookie(
+            name,
+            value,
+            resolvedDomain,
+            path ?: "/",
+            secure,
+            isHttpOnly,
+            Date(now),
+            null,
+            hasExpires,
+            expiresAt,
+        )
+    }
 
     internal fun CefCookie.toHttpCookie(): HttpCookie =
         HttpCookie(name, value).apply {
