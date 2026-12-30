@@ -45,9 +45,11 @@ dependencies {
     // Android version of SimpleDateFormat
     implementation(libs.icu4j)
 
-    // OpenJDK lacks native JPEG encoder and native WEBP decoder
+    // OpenJDK lacks native JPEG encoder and native WEBP and AVIF decoders
     implementation(libs.bundles.twelvemonkeys)
     implementation(libs.imageio.webp)
+    // Pure Java AV1/AVIF decoder, exposed to ImageIO by xyz.nulldev.androidcompat.imageio.AvifImageReaderSpi
+    implementation(libs.avif)
 
     testImplementation(libs.mockk)
 }
