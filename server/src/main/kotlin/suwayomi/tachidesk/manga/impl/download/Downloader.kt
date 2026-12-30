@@ -49,6 +49,8 @@ class Downloader(
     private val notifier: (immediate: Boolean, download: DownloadUpdate?) -> Unit,
     private val onComplete: () -> Unit,
     private val onDownloadFinished: () -> Unit,
+    private val cooldownRemainingMillis: () -> Long,
+    private val onChapterCompleted: () -> Unit,
 ) {
     companion object {
         private const val MAX_RETRIES = 3
@@ -165,6 +167,10 @@ class Downloader(
                 break
             }
 
+            if (cooldownRemainingMillis() > 0) {
+                break
+            }
+
             try {
                 download.state = Downloading
                 download.errorMessage = null
@@ -207,6 +213,7 @@ class Downloader(
                         }
                     }
                 }
+                onChapterCompleted()
                 finishDownload(downloadLogger, download)
             } catch (e: CancellationException) {
                 downloadLogger.debug { "Downloader was stopped" }
@@ -223,6 +230,7 @@ class Downloader(
                 download.tries = MAX_RETRIES
                 download.errorMessage = e.message ?: e::class.simpleName
                 download.state = Error
+                onChapterCompleted()
                 notify(false, ERROR, download)
             } catch (e: Exception) {
                 downloadLogger.warn(e) { "failed due to" }
@@ -231,6 +239,7 @@ class Downloader(
                 download.state = Queued
                 if (download.tries >= MAX_RETRIES) {
                     download.state = Error
+                    onChapterCompleted()
                     notify(false, ERROR, download)
                 }
             }

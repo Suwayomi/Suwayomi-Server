@@ -1158,6 +1158,32 @@ class ServerConfig(
         minLength = 1
     )
 
+    val downloadBatchLimitEnabled: MutableStateFlow<Boolean> by BooleanSetting(
+        protoNumber = 101,
+        group = SettingGroup.DOWNLOADER,
+        privacySafe = true,
+        defaultValue = false,
+        description = "Limit completed chapter downloads per source, including automatic downloads",
+    )
+
+    val downloadBatchSize: MutableStateFlow<Int> by IntSetting(
+        protoNumber = 102,
+        group = SettingGroup.DOWNLOADER,
+        privacySafe = true,
+        defaultValue = 10,
+        min = 1,
+        description = "Maximum completed chapters per source before the download cooldown",
+    )
+
+    val downloadBatchCooldownMinutes: MutableStateFlow<Int> by IntSetting(
+        protoNumber = 103,
+        group = SettingGroup.DOWNLOADER,
+        privacySafe = true,
+        defaultValue = 5,
+        min = 1,
+        description = "Minutes to wait after the last chapter in a full download batch",
+    )
+
     /** ****************************************************************** **/
     /**                                                                    **/
     /**                          Renamed settings                          **/

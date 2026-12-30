@@ -82,6 +82,9 @@ server.autoDownloadNewChapters = false
 server.excludeEntryWithUnreadChapters = true
 server.autoDownloadNewChaptersLimit = 0
 server.autoDownloadIgnoreReUploads = false
+server.downloadBatchLimitEnabled = false
+server.downloadBatchSize = 10
+server.downloadBatchCooldownMinutes = 5
 server.downloadConversions = {}
 ```
 - `server.downloadAsCbz = true` configures Suwayomi to automatically compress chapters into CBZ.
@@ -90,6 +93,9 @@ server.downloadConversions = {}
 - `server.excludeEntryWithUnreadChapters = true` controls if Suwayomi will download new chapters for titles with unread chapters (requires `server.autoDownloadNewChapters`). **Deprecated:** now per-user.
 - `server.autoDownloadNewChaptersLimit = 0` sets how many chapters should be downloaded at most, `0` to disable the limit; if the limit is reached, new chapters will not be downloaded (requires `server.autoDownloadNewChapters`). **Deprecated:** now per-user.
 - `server.autoDownloadIgnoreReUploads = false` controls if Suwayomi will re-download re-uploads on update (requires `server.autoDownloadNewChapters`). **Deprecated:** now per-user.
+- `server.downloadBatchLimitEnabled = false` enables an optional per-source cooldown for all queued chapter downloads, including automatic downloads. Disabling it clears the recorded history.
+- `server.downloadBatchSize = 10` is the maximum number of completed chapters per source before a cooldown. Failed chapters count once after automatic retries are exhausted. At least 1.
+- `server.downloadBatchCooldownMinutes = 5` is the cooldown in minutes after the last chapter of a full batch. Earlier completions expire individually until the batch is full. At least 1. History survives server restarts, and other sources can download while one source is waiting.
 - `server.downloadConversions = {}` configures optional image conversions for all downloads. This is an [JSON object](https://en.wikipedia.org/wiki/JSON#Syntax), with the source image [mime type](https://en.wikipedia.org/wiki/Media_type) as the key and an object with the target mime type or url and options as value.  
   The following options are all valid:  
   ```

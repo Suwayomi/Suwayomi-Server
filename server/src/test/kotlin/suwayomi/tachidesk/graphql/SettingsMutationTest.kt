@@ -229,6 +229,50 @@ class SettingsMutationTest : GraphQLTest() {
         }
     }
 
+    @Test
+    fun downloadBatchSettingsCanBeUpdated() {
+        val enabled = serverConfig.downloadBatchLimitEnabled.value
+        val size = serverConfig.downloadBatchSize.value
+        val cooldown = serverConfig.downloadBatchCooldownMinutes.value
+        try {
+            val response =
+                graphql(
+                    """
+                    mutation(${'$'}input: SetSettingsInput!) {
+                        setSettings(input: ${'$'}input) {
+                            settings {
+                                downloadBatchLimitEnabled
+                                downloadBatchSize
+                                downloadBatchCooldownMinutes
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                    mapOf(
+                        "input" to
+                            mapOf(
+                                "settings" to
+                                    mapOf(
+                                        "downloadBatchLimitEnabled" to true,
+                                        "downloadBatchSize" to 12,
+                                        "downloadBatchCooldownMinutes" to 3,
+                                    ),
+                            ),
+                    ),
+                    user = managerUser(),
+                )
+
+            response.assertNoErrors()
+            assertEquals(true, response.dataPath("setSettings", "settings", "downloadBatchLimitEnabled"))
+            assertEquals(12, (response.dataPath("setSettings", "settings", "downloadBatchSize") as Number).toInt())
+            assertEquals(3, (response.dataPath("setSettings", "settings", "downloadBatchCooldownMinutes") as Number).toInt())
+        } finally {
+            serverConfig.downloadBatchLimitEnabled.value = enabled
+            serverConfig.downloadBatchSize.value = size
+            serverConfig.downloadBatchCooldownMinutes.value = cooldown
+        }
+    }
+
     @AfterEach
     fun tearDown() {
         serverConfig.maxSourcesInParallel.value = 6
