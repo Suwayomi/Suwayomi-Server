@@ -271,7 +271,7 @@ object Page {
                 if (processedStream != null) {
                     val mime =
                         ImageUtil.findImageType(processedStream)?.mime
-                            ?: "image/jpeg"
+                            ?: processedStream.use { throw Exception("HTTP-service did not return a supported image") }
 
                     return processedStream to mime
                 }
