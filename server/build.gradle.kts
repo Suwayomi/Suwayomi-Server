@@ -183,6 +183,11 @@ tasks {
         archiveClassifier.set("")
         destinationDirectory.set(File("$rootDir/server/build"))
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        // The android-jar stubs can still contain classes that AndroidCompat implements. AndroidCompat comes
+        // first on the classpath, so keep only the first copy, otherwise the stub ends up being loaded
+        filesMatching("android/**") {
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        }
         mergeServiceFiles("META-INF/services")
         dependencies {
             // The deprecated GraalVM js-community POM chain declares `<type>pom</type>`
