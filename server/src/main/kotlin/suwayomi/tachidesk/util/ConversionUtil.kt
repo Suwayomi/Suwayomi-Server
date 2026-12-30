@@ -93,6 +93,11 @@ object ConversionUtil {
                                     }.build(),
                         ),
                     ).await()
+            if (!response.isSuccessful) {
+                val preview = response.use { it.peekBody(200).string() }
+                logger.warn { "HTTP conversion failed for ${imageFile.name}: ${response.code} $preview" }
+                return null
+            }
             logger.debug { "HTTP conversion successful for ${imageFile.name}" }
             response.body.byteStream()
         } catch (e: Exception) {

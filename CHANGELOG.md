@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Backup/API**) Fix restore mutations timing out when progress notifications arrive before subscription
 - (**Downloads**) Fix downloaded chapters not opening after their extension is uninstalled
 - (**Downloads**) Skip chapters that no longer exist when enqueuing downloads instead of failing the whole request
+- (**Downloads**) Keep the original image when the HTTP converter answers with an error or something that is not an image
 - (**Downloads/API**) Avoid repeating an existing CBZ suffix in exported chapter archive filenames
 - (**Downloads/API**) Expose download error messages
 - (**Downloads/API**) Fix single-chapter enqueue requests timing out when the chapter is already queued
