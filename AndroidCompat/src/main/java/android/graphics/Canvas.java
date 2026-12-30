@@ -3,6 +3,7 @@ package android.graphics;
 import android.annotation.ColorInt;
 import android.annotation.ColorLong;
 import android.annotation.NonNull;
+import android.annotation.Nullable;
 import android.graphics.Path;
 import android.graphics.RectF;
 import java.awt.BasicStroke;
@@ -35,6 +36,32 @@ public final class Canvas {
         BufferedImage sourceImage = sourceBitmap.getImage();
         BufferedImage sourceImageCropped = sourceImage.getSubimage(src.left, src.top, src.getWidth(), src.getHeight());
         canvas.drawImage(sourceImageCropped, dst.left, dst.top, dst.getWidth(), dst.getHeight(), null);
+    }
+
+    /**
+     * Draws the src part of the bitmap (all of it when null) scaled to fill dst. The parts of src
+     * outside the bitmap are left out, without changing where the rest is drawn.
+     */
+    public void drawBitmap(@NonNull Bitmap bitmap, @Nullable Rect src, @NonNull RectF dst, @Nullable Paint paint) {
+        BufferedImage image = bitmap.getImage();
+        Rectangle bounds = new Rectangle(image.getWidth(), image.getHeight());
+        Rectangle source = src == null ? bounds : new Rectangle(src.left, src.top, src.getWidth(), src.getHeight());
+        Rectangle visible = source.intersection(bounds);
+        if (visible.isEmpty() || dst.isEmpty()) {
+            return;
+        }
+
+        AffineTransform transform = AffineTransform.getTranslateInstance(dst.left, dst.top);
+        transform.scale(dst.width() / (double) source.width, dst.height() / (double) source.height);
+        transform.translate(visible.x - source.x, visible.y - source.y);
+
+        Object interpolation = canvas.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        canvas.setRenderingHint(RenderingHints.KEY_INTERPOLATION, paint != null && paint.isFilterBitmap()
+                ? RenderingHints.VALUE_INTERPOLATION_BILINEAR
+                : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        canvas.drawImage(image.getSubimage(visible.x, visible.y, visible.width, visible.height), transform, null);
+        canvas.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                interpolation != null ? interpolation : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
     }
 
     public void drawBitmap(Bitmap sourceBitmap, float left, float top, Paint paint) {
