@@ -224,6 +224,21 @@ class UpdaterTest : ApplicationTest() {
     }
 
     @Test
+    fun `not started filter keeps manga without chapters`() {
+        userSettings.set(1, userConfig.excludeNotStarted, true)
+        val withoutChapters = createLibraryManga("Without chapters")
+        transaction {
+            MangaTable.update({ MangaTable.id eq withoutChapters }) { it[initialized] = true }
+        }
+        createStartedManga("Not started", read = false)
+
+        val status = queueAndWait(listOf(Category.getDefaultCategory(1)!!), 2)
+
+        assertEquals(setOf(withoutChapters), status.mangaUpdates.map { it.manga.id }.toSet())
+        assertEquals(1, status.skippedMangasCount)
+    }
+
+    @Test
     fun `another users read flags and timestamps do not start the current users manga`() {
         userSettings.set(1, userConfig.excludeNotStarted, true)
         val started = createStartedManga("Current reader")
