@@ -119,8 +119,6 @@ class MangaCountForCategoryDataLoader : KotlinDataLoader<Int, Int> {
                         } else {
                             emptyMap()
                         } +
-                            // Every row references a series (cascade), so MANGA and the user's rows would add
-                            // no row to this count, only reads.
                             CategoryMangaTable
                                 .select(CategoryMangaTable.category, count)
                                 .where { CategoryMangaTable.category inIds ids and (CategoryMangaTable.user eq userId) }
