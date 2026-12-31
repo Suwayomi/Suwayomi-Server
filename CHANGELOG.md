@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (**Thumbnails**) Refresh the thumbnail URL when its host is unreachable
 - (**Tracker**) Fix the possibility of attempting to insert multiple track searches
 - (**TrayIcon**) Use DorkBox OS 1.11 to restore tray menus on localized Windows
+- (**Updates**) Update manga without chapters when "Skip entries that haven't been started" is enabled
 - (**WebUI/API**) Fix server info queries failing when WebUI serving is disabled and no local WebUI version is installed
 - (**WebView**) Fix the server not shutting down on a termination signal once the WebView started
 - (**WebView**) Fix the WebView page keeping every received frame in memory
