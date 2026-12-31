@@ -7,6 +7,7 @@ package suwayomi.tachidesk.manga.impl
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import org.jetbrains.exposed.v1.core.Join
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.alias
@@ -33,6 +34,7 @@ import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.database.dbTransaction
@@ -141,7 +143,7 @@ object CategoryManga {
 
         val chapterCount = ChapterTable.id.count().alias("chapter_count")
         val lastReadAt = ChapterUserTable.lastReadAt.max().alias("last_read_at")
-        val mangaWithUser = MangaTable.getWithUserData(userId)
+        val mangaWithUser = MangaTable.getLibraryWithUserData(userId)
         val selectedColumns = mangaWithUser.columns + unreadCount + downloadedCount + chapterCount + lastReadAt
 
         val transform: (ResultRow) -> MangaDataClass = {
@@ -160,40 +162,52 @@ object CategoryManga {
             // Fetch data from the MangaTable and join with the CategoryMangaTable, if a category is specified
             val query =
                 if (categoryId == Category.getDefaultCategoryId(userId)) {
+                    // Rule out categorised series before joining their chapters.
                     mangaWithUser
                         .leftJoin(
-                            ChapterTable.getWithUserData(userId),
-                            { MangaTable.id },
-                            { ChapterTable.manga },
-                        ).leftJoin(
                             CategoryMangaTable,
                             onColumn = { MangaTable.id },
                             otherColumn = { CategoryMangaTable.manga },
                             additionalConstraint = { CategoryMangaTable.user eq userId },
+                        ).leftJoin(
+                            ChapterTable.getWithUserData(userId),
+                            { MangaTable.id },
+                            { ChapterTable.manga },
                         ).select(columns = selectedColumns)
-                        .where {
-                            (MangaUserTable.inLibrary eq true) and
-                                CategoryMangaTable.category.isNull()
-                        }
+                        .where { CategoryMangaTable.category.isNull() }
                 } else {
-                    mangaWithUser
-                        .leftJoin(
-                            CategoryMangaTable,
-                            onColumn = { MangaTable.id },
-                            otherColumn = { CategoryMangaTable.manga },
-                            additionalConstraint = { CategoryMangaTable.user eq userId },
-                        ).leftJoin(
-                            ChapterTable.getWithUserData(userId),
-                            { MangaTable.id },
-                            { ChapterTable.manga },
-                        ).select(columns = selectedColumns)
-                        .where { (MangaUserTable.inLibrary eq true) and (CategoryMangaTable.category eq categoryId) }
+                    categoryLibraryWithChapters(userId)
+                        .select(columns = selectedColumns)
+                        .where { (CategoryMangaTable.user eq userId) and (CategoryMangaTable.category eq categoryId) }
                 }
 
             // Join with the ChapterTable to fetch the last read chapter for each manga
             query.groupBy(*mangaWithUser.columns.toTypedArray()).map(transform)
         }
     }
+
+    /**
+     * The library series of the user's categories with their chapters.
+     *
+     * The tables are joined one after the other: as a nested join, [getLibraryWithUserData] would be read with the
+     * chapters of the whole library before H2 gets to the category's rows.
+     */
+    internal fun categoryLibraryWithChapters(userId: Int): Join =
+        CategoryMangaTable
+            .innerJoin(
+                MangaUserTable,
+                onColumn = { CategoryMangaTable.manga },
+                otherColumn = { MangaUserTable.manga },
+                additionalConstraint = { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) },
+            ).innerJoin(
+                MangaTable,
+                onColumn = { MangaUserTable.manga },
+                otherColumn = { MangaTable.id },
+            ).leftJoin(
+                ChapterTable.getWithUserData(userId),
+                { MangaTable.id },
+                { ChapterTable.manga },
+            )
 
     /**
      * list of categories that a manga belongs to

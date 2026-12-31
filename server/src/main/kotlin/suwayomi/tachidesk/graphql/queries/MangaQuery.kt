@@ -56,6 +56,7 @@ import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.MangaStatus
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.getLibraryWithUserData
 import suwayomi.tachidesk.manga.model.table.getWithUserData
 import java.util.concurrent.CompletableFuture
 
@@ -272,6 +273,11 @@ class MangaQuery {
                 this.or?.any { it.isFilteringForDefaultCategory(inverted) } == true ||
                 this.and?.any { it.isFilteringForDefaultCategory(inverted) } == true ||
                 this.not?.isFilteringForDefaultCategory(!inverted) == true
+
+        /** Whether every series this filter keeps is in the library; an `or` group lets others through. */
+        fun keepsOnlyLibrary(): Boolean =
+            or.isNullOrEmpty() &&
+                (inLibrary?.equalTo == true || and?.any { it.keepsOnlyLibrary() } == true)
     }
 
     @RequireAuth
@@ -300,7 +306,10 @@ class MangaQuery {
     ): MangaNodeList {
         val queryResults =
             transaction {
-                val res = MangaTable.getWithUserData(userId).selectAll().applyOps(userId, condition, filter)
+                // Library-only requests start from the user's library rows instead of every series ever browsed.
+                val libraryOnly = condition?.inLibrary == true || filter?.keepsOnlyLibrary() == true
+                val mangas = if (libraryOnly) MangaTable.getLibraryWithUserData(userId) else MangaTable.getWithUserData(userId)
+                val res = mangas.selectAll().applyOps(userId, condition, filter)
 
                 val baseSort = listOf(MangaOrder(MangaOrderBy.ID, SortOrder.ASC))
                 val deprecatedSort = listOfNotNull(orderBy?.let { MangaOrder(orderBy, orderByType) })
