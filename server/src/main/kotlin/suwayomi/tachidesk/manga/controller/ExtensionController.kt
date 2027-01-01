@@ -38,6 +38,7 @@ object ExtensionController {
                     future { Extension.getExtensionIcon(pkgName) }
                         .thenApply {
                             ctx.header("content-type", it.second)
+                            ctx.header("content-security-policy", "sandbox")
                             val httpCacheSeconds = 365.days.inWholeSeconds
                             ctx.header("cache-control", "max-age=$httpCacheSeconds, immutable")
                             ctx.result(it.first)

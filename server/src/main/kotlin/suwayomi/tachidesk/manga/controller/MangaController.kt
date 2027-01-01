@@ -53,6 +53,7 @@ object MangaController {
                     future { Manga.getMangaThumbnail(mangaId) }
                         .thenApply {
                             ctx.header("content-type", it.second)
+                            ctx.header("content-security-policy", "sandbox")
                             val httpCacheSeconds = 1.days.inWholeSeconds
                             ctx.header("cache-control", "max-age=$httpCacheSeconds")
                             ctx.result(it.first)
@@ -100,6 +101,7 @@ object MangaController {
                         )
                     }.thenApply {
                         ctx.header("content-type", it.second)
+                        ctx.header("content-security-policy", "sandbox")
                         val httpCacheSeconds = 1.days.inWholeSeconds
                         ctx.header("cache-control", "max-age=$httpCacheSeconds")
                         ctx.result(it.first)
