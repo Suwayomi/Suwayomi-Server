@@ -50,11 +50,14 @@ object SettingsUpdater {
         }
     }
 
-    fun updateAll(settings: Settings) {
+    fun updateAll(
+        settings: Settings,
+        excludeSettings: Set<String> = emptySet(),
+    ) {
         settings
             .asMap()
             .forEach { (name, value) ->
-                if (value != null) {
+                if (value != null && name !in excludeSettings) {
                     updateSetting(name, value)
                 }
             }

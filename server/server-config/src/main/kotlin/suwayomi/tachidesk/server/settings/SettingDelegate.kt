@@ -156,6 +156,7 @@ class MigratedConfigValue<T : Any>(
     private val deprecated: SettingsRegistry.SettingDeprecated,
     private val readMigrated: (() -> T) = { defaultValue },
     private val setMigrated: ((T) -> Unit) = {},
+    private val excludeFromBackup: Boolean? = null,
     private val privacySafe: Boolean
 ) {
     var flow: MutableStateFlow<T>? = null
@@ -189,7 +190,7 @@ class MigratedConfigValue<T : Any>(
                 group = group.value,
                 deprecated = deprecated,
                 requiresRestart = requiresRestart ?: false,
-                excludeFromBackup = null,
+                excludeFromBackup = excludeFromBackup,
                 privacySafe = privacySafe,
             ),
         )
