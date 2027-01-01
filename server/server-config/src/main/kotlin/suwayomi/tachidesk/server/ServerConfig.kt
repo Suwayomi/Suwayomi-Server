@@ -1170,6 +1170,7 @@ class ServerConfig(
         group = SettingGroup.AUTH,
         privacySafe = false,
         defaultValue = "",
+        excludeFromBackup = true,
         deprecated =
             SettingsRegistry.SettingDeprecated.Migrate.ConfigValue(
                 replaceWith = "authUsername",
@@ -1186,6 +1187,7 @@ class ServerConfig(
         group = SettingGroup.AUTH,
         privacySafe = false,
         defaultValue = "",
+        excludeFromBackup = true,
         deprecated =
             SettingsRegistry.SettingDeprecated.Migrate.ConfigValue(
                 replaceWith = "authPassword",
