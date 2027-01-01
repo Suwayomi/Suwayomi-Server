@@ -118,4 +118,6 @@
     <string name="opds_chapter_details_base">Тайтл: %1$s | %2$s</string>
     <string name="opds_chapter_title_fallback">Глава %1$s</string>
     <string name="opds_chapter_title_oneshot">Ваншот</string>
+    <string name="login_failed">Неверное имя пользователя или пароль</string>
+    <string name="login_csrf_expired">Срок действия формы истёк</string>
 </resources>

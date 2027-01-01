@@ -39,8 +39,8 @@
     <string name="opds_linktitle_next_page">Página siguiente</string>
     <string name="opds_linktitle_self_feed">Feed actual</string>
     <string name="opds_chapter_details_base">Serie: %1$s | %2$s</string>
-    <string name="opds_chapter_details_scanlator"> | Publicado por: %1$s</string>
-    <string name="opds_chapter_details_progress"> | Progreso: %1$d de %2$d</string>
+    <string name="opds_chapter_details_scanlator">| Publicado por: %1$s</string>
+    <string name="opds_chapter_details_progress">| Progreso: %1$d de %2$d</string>
     <string name="manga_status_unknown">Desconocido</string>
     <string name="manga_status_ongoing">En emisión</string>
     <string name="manga_status_completed">Completado</string>
@@ -119,4 +119,5 @@
     <string name="opds_chapter_title_fallback">Capítulo %1$s</string>
     <string name="opds_chapter_title_oneshot">Oneshot</string>
     <string name="login_failed">Usuario o contraseña incorrectos</string>
+    <string name="login_csrf_expired">Formulario caducado</string>
 </resources>

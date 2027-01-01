@@ -118,4 +118,6 @@
     <string name="opds_linktitle_last_page">Letzte Seite</string>
     <string name="opds_chapter_title_fallback">Kapitel %1$s</string>
     <string name="opds_chapter_title_oneshot">Oneshot</string>
+    <string name="login_failed">Invalider Benutzername oder Passwort</string>
+    <string name="login_csrf_expired">Formular abgelaufen</string>
 </resources>
