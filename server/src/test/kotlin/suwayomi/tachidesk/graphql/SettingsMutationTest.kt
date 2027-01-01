@@ -229,6 +229,139 @@ class SettingsMutationTest : GraphQLTest() {
         }
     }
 
+    @Test
+    fun setSettingsIgnoresAdminCredentialsForOtherUsers() {
+        serverConfig.authUsername.value = "customadmin"
+        serverConfig.authPassword.value = "custompass"
+        serverConfig.maxSourcesInParallel.value = 6
+        try {
+            val response =
+                graphql(
+                    """
+                    mutation(${'$'}input: SetSettingsInput!) {
+                        setSettings(input: ${'$'}input) {
+                            settings {
+                                maxSourcesInParallel
+                                authUsername
+                                authPassword
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                    mapOf(
+                        "input" to
+                            mapOf(
+                                "settings" to
+                                    mapOf(
+                                        "maxSourcesInParallel" to 12,
+                                        "authUsername" to "newadmin",
+                                        "authPassword" to "newpass",
+                                    ),
+                            ),
+                    ),
+                    user = managerUser(),
+                )
+
+            response.assertHasError()
+            assertEquals(
+                "Only the built-in admin can change the admin username and password; the change was ignored",
+                response.errors?.single()?.message,
+            )
+            assertEquals(
+                12,
+                serverConfig.maxSourcesInParallel.value,
+                "the other settings should still apply",
+            )
+            assertEquals("customadmin", serverConfig.authUsername.value)
+            assertEquals("custompass", serverConfig.authPassword.value)
+            assertEquals(
+                12,
+                (response.dataPath("setSettings", "settings", "maxSourcesInParallel") as Number).toInt(),
+                "the payload should still be returned",
+            )
+        } finally {
+            serverConfig.maxSourcesInParallel.value = 6
+            serverConfig.authUsername.value = ""
+            serverConfig.authPassword.value = ""
+        }
+    }
+
+    @Test
+    fun setSettingsChangesAdminCredentialsForTheBuiltInAdmin() {
+        serverConfig.authUsername.value = "customadmin"
+        serverConfig.authPassword.value = "custompass"
+        try {
+            val response =
+                graphql(
+                    """
+                    mutation(${'$'}input: SetSettingsInput!) {
+                        setSettings(input: ${'$'}input) {
+                            settings {
+                                authUsername
+                                authPassword
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                    mapOf(
+                        "input" to
+                            mapOf(
+                                "settings" to
+                                    mapOf(
+                                        "authUsername" to "newadmin",
+                                        "authPassword" to "newpass",
+                                    ),
+                            ),
+                    ),
+                )
+
+            response.assertNoErrors()
+            assertEquals("newadmin", serverConfig.authUsername.value)
+            assertEquals("newpass", serverConfig.authPassword.value)
+        } finally {
+            serverConfig.authUsername.value = ""
+            serverConfig.authPassword.value = ""
+        }
+    }
+
+    @Test
+    fun resetSettingsKeepsAdminCredentialsForOtherUsers() {
+        serverConfig.authUsername.value = "customadmin"
+        serverConfig.authPassword.value = "custompass"
+        serverConfig.maxSourcesInParallel.value = 12
+        try {
+            val response =
+                graphql(
+                    """
+                    mutation(${'$'}input: ResetSettingsInput!) {
+                        resetSettings(input: ${'$'}input) {
+                            settings {
+                                maxSourcesInParallel
+                                authUsername
+                                authPassword
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                    mapOf("input" to mapOf<String, Any?>()),
+                    user = managerUser(),
+                )
+
+            response.assertNoErrors()
+            assertEquals(
+                6,
+                serverConfig.maxSourcesInParallel.value,
+                "the other settings should still reset",
+            )
+            assertEquals("customadmin", serverConfig.authUsername.value)
+            assertEquals("custompass", serverConfig.authPassword.value)
+        } finally {
+            serverConfig.maxSourcesInParallel.value = 6
+            serverConfig.authUsername.value = ""
+            serverConfig.authPassword.value = ""
+        }
+    }
+
     @AfterEach
     fun tearDown() {
         serverConfig.maxSourcesInParallel.value = 6

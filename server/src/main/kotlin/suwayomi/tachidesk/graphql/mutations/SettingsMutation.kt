@@ -3,6 +3,8 @@
 package suwayomi.tachidesk.graphql.mutations
 
 import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
+import com.expediagroup.graphql.server.extensions.toGraphQLError
+import graphql.execution.DataFetcherResult
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.PartialSettingsType
 import suwayomi.tachidesk.graphql.types.Settings
@@ -26,13 +28,16 @@ class SettingsMutation {
     )
 
     @GraphQLIgnore
-    fun updateSettings(settings: Settings) {
+    fun updateSettings(
+        settings: Settings,
+        excludeSettings: Set<String> = emptySet(),
+    ) {
         val validationErrors = SettingsValidator.validate(settings, true)
         if (validationErrors.isNotEmpty()) {
             throw Exception("Validation errors: ${validationErrors.joinToString("; ")}")
         }
 
-        SettingsUpdater.updateAll(settings)
+        SettingsUpdater.updateAll(settings, excludeSettings)
     }
 
     @RequireAuth
@@ -42,18 +47,53 @@ class SettingsMutation {
         @GraphQLIgnore
         permissions: List<UserPermission>,
         input: SetSettingsInput,
-    ): SetSettingsPayload {
+    ): DataFetcherResult<SetSettingsPayload> {
         val (clientMutationId, settings) = input
 
         SettingsCompat.applyMovedSettingsToUser(userId, settings)
 
         if (!permissions.hasPermission(UserPermission.MANAGE_SETTINGS)) {
-            return SetSettingsPayload(clientMutationId, SettingsType.masked(userId))
+            return DataFetcherResult
+                .newResult<SetSettingsPayload>()
+                .data(SetSettingsPayload(clientMutationId, SettingsType.masked(userId)))
+                .build()
         }
 
-        updateSettings(settings)
+        // The deprecated basicAuth* settings write through to authUsername/authPassword
+        val credentialsRequested =
+            settings.authUsername != null ||
+                settings.authPassword != null ||
+                settings.basicAuthUsername != null ||
+                settings.basicAuthPassword != null
 
-        return SetSettingsPayload(clientMutationId, SettingsType(userId))
+        val rejectedCredentials = userId != 1 && credentialsRequested
+
+        val effectiveSettings =
+            if (rejectedCredentials) {
+                settings.copy(
+                    authUsername = null,
+                    authPassword = null,
+                    basicAuthUsername = null,
+                    basicAuthPassword = null,
+                )
+            } else {
+                settings
+            }
+
+        updateSettings(effectiveSettings)
+
+        return DataFetcherResult
+            .newResult<SetSettingsPayload>()
+            .data(SetSettingsPayload(clientMutationId, SettingsType(userId)))
+            .also {
+                if (rejectedCredentials) {
+                    it.error(
+                        Exception(
+                            "Only the built-in admin can change the admin username and password; the change was ignored",
+                        ).toGraphQLError(),
+                    )
+                }
+            }.build()
     }
 
     data class ResetSettingsInput(
@@ -82,9 +122,18 @@ class SettingsMutation {
         }
 
         GlobalConfigManager.resetUserConfig()
-        val settings = SettingsType.defaults()
-        updateSettings(settings)
 
-        return ResetSettingsPayload(clientMutationId, settings)
+        val settings = SettingsType.defaults()
+        updateSettings(
+            settings,
+            if (userId != 1) ADMIN_CREDENTIAL_SETTINGS else emptySet(),
+        )
+
+        return ResetSettingsPayload(clientMutationId, SettingsType(userId))
+    }
+
+    companion object {
+        private val ADMIN_CREDENTIAL_SETTINGS =
+            setOf("authUsername", "authPassword", "basicAuthUsername", "basicAuthPassword")
     }
 }
