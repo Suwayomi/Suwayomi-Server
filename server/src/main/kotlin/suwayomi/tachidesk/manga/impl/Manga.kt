@@ -64,10 +64,13 @@ import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.ApplicationDirs
 import uy.kohesive.injekt.injectLazy
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
+import kotlin.io.path.Path
+import kotlin.io.path.absolute
+import kotlin.io.path.inputStream
+import kotlin.io.path.isRegularFile
 import kotlin.time.Duration.Companion.minutes
 
 private val logger = KotlinLogging.logger { }
@@ -481,15 +484,12 @@ object Manga {
 
         return when (val source = getSourceOrStub(sourceId)) {
             is LocalSource -> {
+                val localMangaRoot = Path(applicationDirs.localMangaRoot).absolute()
                 val imageFile =
-                    mangaEntry[MangaTable.thumbnail_url]?.let {
-                        val file = File(it)
-                        if (file.exists()) {
-                            file
-                        } else {
-                            null
-                        }
-                    } ?: throw IOException("Thumbnail does not exist")
+                    mangaEntry[MangaTable.thumbnail_url]
+                        ?.let { Path(it).absolute().normalize() }
+                        ?.takeIf { it.startsWith(localMangaRoot) && it.isRegularFile() }
+                        ?: throw IOException("Thumbnail does not exist")
                 val contentType =
                     ImageUtil.findImageType { imageFile.inputStream() }?.mime
                         ?: "image/jpeg"
