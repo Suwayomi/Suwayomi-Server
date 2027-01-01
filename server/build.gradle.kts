@@ -284,7 +284,79 @@ tasks {
         mustRunAfter(":server:server-config-generate:generateSettings")
     }
 
+    val verifySourceInvariants =
+        register("verifySourceInvariants") {
+            group = "verification"
+            description = "Verifies proto numbers in server settings and database migration numbering"
+
+            doLast {
+                val errors = mutableListOf<String>()
+
+                val protoNumberLiteral = Regex("""protoNumber\s*=\s*(\d+)""")
+                val migrationFileName = Regex("""^M(\d{4})_(\w+)\.kt$""")
+                val migrationClassName = Regex("""\bclass\s+(M\d{4}_\w+)""")
+
+                // Each settings file owns one protoNumber space: ServerConfig registers into
+                // SettingsRegistry, UserConfig into UserSettingsRegistry.
+                file("server-config/src/main/kotlin")
+                    .walkTopDown()
+                    .filter { it.extension == "kt" }
+                    .forEach { source ->
+                        val used = mutableMapOf<Int, String>()
+                        source.readLines().forEachIndexed { index, line ->
+                            val number =
+                                protoNumberLiteral
+                                    .find(line)
+                                    ?.groupValues
+                                    ?.get(1)
+                                    ?.toInt()
+                                    ?: return@forEachIndexed
+                            val previous = used.put(number, line.trim())
+                            if (previous != null) {
+                                errors += "${source.name}:${index + 1}: protoNumber $number already used by $previous"
+                            }
+                        }
+                    }
+
+                val migrationDir = file("src/main/kotlin/suwayomi/tachidesk/server/database/migration")
+                val migrationNumbers = sortedSetOf<Int>()
+                migrationDir
+                    .listFiles()
+                    .orEmpty()
+                    .filter { it.name.endsWith(".kt") }
+                    .forEach { migration ->
+                        val match = migrationFileName.matchEntire(migration.name)
+                        if (match == null) {
+                            errors += "Unexpected migration file name: ${migration.name}, expected M<4 digits>_<Name>.kt"
+                            return@forEach
+                        }
+
+                        val number = match.groupValues[1].toInt()
+                        if (!migrationNumbers.add(number)) {
+                            errors += "Duplicate migration number: ${migration.name} reuses M${match.groupValues[1]}"
+                        }
+
+                        val className = migrationClassName.find(migration.readText())?.groupValues?.get(1)
+                        if (className == null) {
+                            errors += "${migration.name}: no migration class declared"
+                        } else if (className != migration.nameWithoutExtension) {
+                            errors += "${migration.name}: declares class $className, expected ${migration.nameWithoutExtension}"
+                        }
+                    }
+                migrationNumbers.sorted().forEachIndexed { index, number ->
+                    if (number != index + 1) {
+                        errors += "Migration numbers must be contiguous from 1, gap before M${number.toString().padStart(4, '0')}"
+                    }
+                }
+
+                if (errors.isNotEmpty()) {
+                    throw GradleException("Source invariant violations:\n${errors.joinToString("\n")}")
+                }
+            }
+        }
+
     compileKotlin {
+        dependsOn(verifySourceInvariants)
         dependsOn(":server:server-config-generate:generateSettings")
     }
 
